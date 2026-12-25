@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LB Nagar–Adibatla Pool (prototype)</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="demo">
+  <label for="who">Demo: view as</label>
+  <select id="who"></select>
+  <button id="reset" type="button">Reset demo</button>
+</div>
+<nav class="tabs" aria-label="Main">
+  <a href="#/find">Find a ride</a>
+  <a href="#/post">Offer a ride</a>
+  <a href="#/trips">My trips <span id="badge" hidden></span></a>
+</nav>
+<main id="app" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
