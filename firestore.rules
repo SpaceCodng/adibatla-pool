@@ -17,6 +17,11 @@ rules_version = '2';
 //   status pending|accepted|declined|cancelled|ridecancelled, createdAt, updatedAt
 // requests/{id}/private/rider      { phone }       driver reads it only once accepted
 // requests/{id}/private/driver     { phone, upi }  rider reads it only once accepted
+//   phone is '' until that person chooses to share it
+// rides/{id}/messages/{id}         by, name, text 1-300, createdAt; never edited
+//   ride chat: the driver and accepted riders, until 1 hour after the expected arrival
+// requests/{id}/lost/{id}          same fields; lost items, that rider and driver only,
+//   from the expected arrival until 2 days after the ride started
 // blocks/{byUid_whoUid}            by, who, createdAt; only the blocker can read
 // admins/{uid}                     organisers; added only by hand in the Firebase console
 // reports/{id}                     create only; the organiser reads them in the console
@@ -50,6 +55,11 @@ service cloud.firestore {
     }
     function whole(value, min, max) {
       return value is int && value >= min && value <= max;
+    }
+
+    // Expected arrival. Minutes from each home stop to the other end; keep in step with STOPS in data.js.
+    function arrival(ride) {
+      return ride.startsAt + duration.value([48, 42, 37, 32, 25, 19, 13][ride.home], 'm');
     }
 
     // ---------- Validators (used on create and update) ----------
@@ -91,6 +101,13 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
+    function isValidMessage(d) {
+      return d.keys().hasOnly(['by', 'name', 'text', 'createdAt'])
+        && d.keys().hasAll(['by', 'name', 'text', 'createdAt'])
+        && d.by == uid() && d.name == me().name
+        && text(d.text, 1, 300) && d.createdAt == request.time;
+    }
+
     // ---------- Users: private profile ----------
     match /users/{userId} {
       allow read: if isOwner(userId);
@@ -123,6 +140,22 @@ service cloud.firestore {
       );
 
       allow delete: if isAuthenticated() && resource.data.driver == uid() && resource.data.status == 'cancelled';
+
+      // Ride chat. Losing the seat, cancelling the ride or the closing time ends access.
+      match /messages/{messageId} {
+        function ride() { return get(rideDoc(rideId)).data; }
+        function inChat() {
+          return ride().status == 'open'
+            && request.time < arrival(ride()) + duration.value(1, 'h')
+            && (ride().driver == uid() || get(requestDoc(rideId + '_' + uid())).data.status == 'accepted');
+        }
+        // Lets a driver clear a cancelled ride when deleting their account.
+        function clearing() { return ride().driver == uid() && ride().status == 'cancelled'; }
+
+        allow read: if isAuthenticated() && (resource.data.by == uid() || inChat() || clearing());
+        allow create: if isMember() && isValidMessage(next()) && inChat();
+        allow delete: if isAuthenticated() && (resource.data.by == uid() || clearing());
+      }
     }
     // A rider may free exactly one seat, and only while cancelling their own accepted request.
     function riderGivesUpSeat(rideId) {
@@ -184,8 +217,29 @@ service cloud.firestore {
           && !exists(blockDoc(d.driver, uid())) && !exists(blockDoc(uid(), d.driver));
       }
 
-      // Phone numbers. Hidden from the other person until accepted, and again
-      // two days after the ride or as soon as the seat is cancelled.
+      // Lost items: a private chat between this rider and this driver after the ride.
+      match /lost/{messageId} {
+        function req() { return get(requestDoc(requestId)).data; }
+        function theRide() { return get(rideDoc(req().rideId)).data; }
+        function isParty() { return uid() in [req().rider, req().driver]; }
+        function isOpen() {
+          return req().status == 'accepted' && theRide().status == 'open'
+            && request.time > arrival(theRide())
+            && request.time < req().startsAt + duration.value(2, 'd');
+        }
+        // Same moments the request itself may be deleted.
+        function clearing() {
+          return (req().rider == uid() && req().status != 'accepted')
+            || (req().driver == uid() && theRide().status == 'cancelled');
+        }
+        allow read: if isAuthenticated() && isParty() && (isOpen() || clearing());
+        allow create: if isMember() && isParty() && isValidMessage(next()) && isOpen()
+          && !exists(blockDoc(req().driver, req().rider)) && !exists(blockDoc(req().rider, req().driver));
+        allow delete: if isAuthenticated() && clearing();
+      }
+
+      // Phone numbers. Blank until their owner shares them. Hidden from the other person until
+      // accepted, and again two days after the ride or as soon as the seat is cancelled.
       match /private/{who} {
         function before() { return get(requestDoc(requestId)).data; }
         function after() { return getAfter(requestDoc(requestId)).data; }
@@ -197,9 +251,9 @@ service cloud.firestore {
             && request.time < before().startsAt + duration.value(2, 'd'))
         );
         allow create, update: if isMember() && (
-          (who == 'rider' && after().rider == uid() && next() == { 'phone': me().phone })
+          (who == 'rider' && after().rider == uid() && next().keys().hasOnly(['phone']) && next().phone in ['', me().phone])
           || (who == 'driver' && after().driver == uid() && after().status == 'accepted'
-            && next() == { 'phone': me().phone, 'upi': me().upi })
+            && next().keys().hasOnly(['phone', 'upi']) && next().phone in ['', me().phone] && next().upi == me().upi)
         );
         allow delete: if isAuthenticated() && uid() in [before().rider, before().driver];
       }
@@ -224,11 +278,12 @@ service cloud.firestore {
     // ---------- Reports ----------
     match /reports/{reportId} {
       allow create: if isMember()
-        && next().keys().hasOnly(['by', 'who', 'rideId', 'why', 'createdAt'])
+        && next().keys().hasOnly(['by', 'who', 'rideId', 'why', 'createdAt', 'note'])
         && next().keys().hasAll(['by', 'who', 'rideId', 'why', 'createdAt'])
         && next().by == uid() && text(next().who, 1, 128) && next().who != uid()
         && text(next().rideId, 1, 64)
-        && next().why in ['unsafe', 'harassment', 'money', 'noshow', 'fake']
+        && text(next().get('note', ''), 0, 300)
+        && next().why in ['unsafe', 'harassment', 'money', 'noshow', 'fake', 'lost']
         && next().createdAt == request.time;
     }
     // Everything else is denied.

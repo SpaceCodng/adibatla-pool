@@ -11,7 +11,7 @@ This is a small trial. It checks email addresses, not identity, licences or insu
 
 - `app/` is the real app. It uses Firebase Authentication and Cloud Firestore.
 - `demo/` is the demo.
-- `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit, change it in `firestore.rules` too.
+- `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit or a stop time, change it in `firestore.rules` too.
 - `firestore.rules` controls who can read and change data.
 - `tests/` runs only against the local Firebase emulators. The commands are at the top of each file.
 

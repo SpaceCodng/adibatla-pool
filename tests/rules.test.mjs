@@ -1,5 +1,6 @@
 // Run from the project folder (needs Java 21+):
 //   npx firebase-tools emulators:exec --only firestore --project demo-pool "node --test tests/rules.test.mjs"
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { initializeTestEnvironment, assertFails as no, assertSucceeds as ok } from '@firebase/rules-unit-testing';
@@ -143,9 +144,76 @@ test('blocks stop requests both ways and stay private', async () => {
   await no(setDoc(doc(db('eve'), 'blocks/dan_rob'), { by: 'dan', who: 'rob', createdAt: now() }));
   await ok(getDocs(query(collection(db('dan'), 'blocks'), where('by', '==', 'dan'))));
 });
+const say = (uid, path, x = {}, d = db(uid)) => setDoc(doc(collection(d, path)), { by: uid, name: uid, text: 'hi', createdAt: now(), ...x });
+const read = (uid, path) => getDocs(query(collection(db(uid), path), orderBy('createdAt')));
+const CHAT = 'rides/r/messages', LOST = 'requests/r_rita/lost';
+// Puts the ride this many minutes in the past, with rita and rob accepted.
+const rideWas = (min, x = {}) => seed(async d => {
+  const startsAt = inHours(-min / 60);
+  await setDoc(doc(d, 'rides/r'), ride({ startsAt, taken: 2, ...x }));
+  for (const u of ['rita', 'rob']) await setDoc(R(d, u), req(u, { startsAt, status: 'accepted' }));
+});
+test('ride times in the rules match the stops in data.js', () => {
+  const mins = [...readFileSync(new URL('../data.js', import.meta.url), 'utf8').matchAll(/min: (\d+)/g)].map(m => +m[1]), end = mins.pop();
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').match(/value\(\[([\d, ]+)\]\[ride\.home\]/)[1].split(',').map(Number);
+  assert.deepEqual(rules, mins.map(m => end - m));
+});
+test('only the driver and accepted riders use the ride chat', async () => {
+  await ask('rita'); await ask('rob');
+  await no(say('rita', CHAT)); await no(read('rita', CHAT));
+  await accept('rita', 1);
+  await ok(say('rita', CHAT)); await ok(say('dan', CHAT)); await ok(read('rita', CHAT)); await ok(read('dan', CHAT));
+  for (const u of ['rob', 'eve']) { await no(say(u, CHAT)); await no(read(u, CHAT)); }
+  await seed(d => setDoc(doc(d, 'admins/eve'), {})); await no(read('eve', CHAT));
+  for (const bad of [{ by: 'dan' }, { name: 'dan' }, { text: '' }, { text: 'x'.repeat(301) }, { text: 5 }, { createdAt: inHours(-1) }, { extra: 1 }]) await no(say('rita', CHAT, bad));
+  await accept('rob', 2); await ok(read('rob', CHAT));
+  const m = (await read('dan', CHAT)).docs.find(x => x.data().by === 'rita').id;
+  await no(updateDoc(doc(db('rita'), CHAT, m), { text: 'changed' })); await no(deleteDoc(doc(db('dan'), CHAT, m)));
+});
+test('losing the seat or cancelling the ride ends the chat', async () => {
+  await ask('rita'); await accept('rita', 1); await say('dan', CHAT);
+  const d = db('rita'), b = writeBatch(d);
+  b.update(R(d, 'rita'), { status: 'cancelled', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken: 0 }); await b.commit();
+  await no(read('rita', CHAT)); await no(say('rita', CHAT));
+  await updateDoc(doc(db('dan'), 'rides/r'), { status: 'cancelled' }); await no(say('dan', CHAT));
+});
+test('the chat closes one hour after the expected arrival', async () => {
+  await rideWas(105); await ok(say('rita', CHAT)); await ok(read('dan', CHAT));
+  await rideWas(111); await no(say('rita', CHAT)); await no(read('rita', CHAT)); await no(read('dan', CHAT));
+  await rideWas(75, { home: 6 }); await no(say('rita', CHAT));
+  await rideWas(70, { home: 6 }); await ok(say('rita', CHAT));
+});
+test('lost item chat is private, after the ride, for two days', async () => {
+  await rideWas(40); await no(say('rita', LOST));
+  await rideWas(60); await ok(say('rita', LOST)); await ok(say('dan', LOST)); await ok(read('rita', LOST)); await ok(read('dan', LOST));
+  for (const u of ['rob', 'eve']) { await no(say(u, LOST)); await no(read(u, LOST)); }
+  await no(say('rita', LOST, { by: 'dan', name: 'dan' })); await no(say('rita', LOST, { text: 'x'.repeat(301) }));
+  await setDoc(doc(db('dan'), 'blocks/dan_rita'), { by: 'dan', who: 'rita', createdAt: now() }); await no(say('rita', LOST));
+  await rideWas(49 * 60); await no(say('dan', LOST)); await no(read('dan', LOST));
+});
+test('phone numbers stay blank unless their owner shares them', async () => {
+  const d = db('rita'), dan = db('dan'), rp = x => doc(R(x, 'rita'), 'private/rider'), dp = x => doc(R(x, 'rita'), 'private/driver');
+  let b = writeBatch(d); b.set(R(d, 'rita'), req('rita')); b.set(rp(d), { phone: '' }); await ok(b.commit());
+  b = writeBatch(dan); b.update(R(dan, 'rita'), { status: 'accepted', updatedAt: now() }); b.update(doc(dan, 'rides/r'), { taken: 1 }); b.set(dp(dan), { phone: '', upi: 'dan@upi' }); await ok(b.commit());
+  await no(setDoc(rp(dan), { phone: PHONE.rita })); await no(setDoc(dp(d), { phone: PHONE.dan, upi: 'dan@upi' }));
+  await no(setDoc(rp(d), { phone: '9999999999' })); await no(setDoc(dp(dan), { phone: '', upi: 'other@upi' })); await no(setDoc(rp(d), {}));
+  await ok(setDoc(rp(d), { phone: PHONE.rita })); await ok(getDoc(rp(dan))); await ok(setDoc(rp(d), { phone: '' }));
+  await ok(setDoc(dp(dan), { phone: PHONE.dan, upi: 'dan@upi' }));
+});
+test('account deletion can clear chats', async () => {
+  await rideWas(60); await say('rita', CHAT); await say('dan', CHAT); await say('dan', LOST); await say('rita', LOST);
+  const d = db('rita'), mine = x => getDocs(query(collection(x, CHAT), where('by', '==', 'rita')));
+  await rideWas(200); for (const m of (await ok(mine(d))).docs) await ok(deleteDoc(m.ref));
+  await no(mine(db('eve')));
+  const b = writeBatch(d); b.update(R(d, 'rita'), { status: 'cancelled', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken: 1 }); await ok(b.commit());
+  for (const m of (await ok(getDocs(collection(d, LOST)))).docs) await ok(deleteDoc(m.ref));
+  const dan = db('dan'); await updateDoc(doc(dan, 'rides/r'), { status: 'cancelled' });
+  for (const m of (await ok(getDocs(collection(dan, CHAT)))).docs) await ok(deleteDoc(m.ref));
+  await ok(getDocs(collection(dan, 'requests/r_rob/lost')));
+});
 test('reports can be sent but never read', async () => {
   const send = (x = {}) => setDoc(doc(collection(db('rita'), 'reports')), { by: 'rita', who: 'dan', rideId: 'r', why: 'unsafe', createdAt: now(), ...x });
-  await ok(send()); await no(send({ by: 'eve' })); await no(send({ why: 'x'.repeat(900) }));
+  await ok(send()); await ok(send({ why: 'lost', note: 'Blue bag' })); await no(send({ why: 'lost', note: 'x'.repeat(301) })); await no(send({ by: 'eve' })); await no(send({ why: 'x'.repeat(900) }));
   await no(getDocs(collection(db('rita'), 'reports')));
 });
 test('only organisers read all requests, and never phone numbers', async () => {
