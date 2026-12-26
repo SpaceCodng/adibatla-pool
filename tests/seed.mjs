@@ -29,8 +29,14 @@ await env.withSecurityRulesDisabled(async c => {
     await ride('o-out' + n, omar, 'Omar', n, '08:40', { vehicle: 'bike', model: 'Black Shine', seats: 1, cost: 30, helmet: true });
     await ride('o-back' + n, omar, 'Omar', n, '18:20', { dir: 'back', vehicle: 'bike', model: 'Black Shine', seats: 1, cost: 30, helmet: true });
   }
+  // Dana is the organiser. Last week: 2 rides offered, 1 cancelled, 1 seat accepted.
+  await setDoc(doc(d, 'admins', dana), {});
+  await ride('old1', dana, 'Dana', -7, '08:15', { taken: 1 });
+  await ride('old2', omar, 'Omar', -7, '08:40');
+  await ride('old3', omar, 'Omar', -7, '18:20', { status: 'cancelled' });
+  await setDoc(doc(d, 'requests', 'old1_' + riya), { rideId: 'old1', rider: riya, riderName: 'Riya', driver: dana, driverName: 'Dana', stop: 0, startsAt: when(-7, '08:15'), status: 'accepted', createdAt: now, updatedAt: now });
   await setDoc(doc(d, 'requests', 'd-out1_' + omar), { rideId: 'd-out1', rider: omar, riderName: 'Omar', driver: dana, driverName: 'Dana', stop: 2, startsAt: when(1, '08:15'), status: 'pending', createdAt: now, updatedAt: now });
   await setDoc(doc(d, 'requests', 'd-out1_' + omar, 'private', 'rider'), { phone: '9000000003' });
 });
 await env.cleanup();
-console.log('Seeded 3 members and 12 rides');
+console.log('Seeded 3 members and 15 rides');

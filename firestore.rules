@@ -12,12 +12,13 @@ rules_version = '2';
 //   further 0-60 (optional: place beyond LB Nagar),
 //   helmet bool, note 0-120, status open|cancelled, createdAt
 //   Only model, seats, note, helmet and further can be edited after posting.
-// requests/{rideId_riderUid}       only that rider and that driver can read
+// requests/{rideId_riderUid}       only that rider, that driver and organisers can read
 //   rideId, rider, riderName, driver, driverName, stop 0-6, startsAt,
 //   status pending|accepted|declined|cancelled|ridecancelled, createdAt, updatedAt
 // requests/{id}/private/rider      { phone }       driver reads it only once accepted
 // requests/{id}/private/driver     { phone, upi }  rider reads it only once accepted
 // blocks/{byUid_whoUid}            by, who, createdAt; only the blocker can read
+// admins/{uid}                     organisers; added only by hand in the Firebase console
 // reports/{id}                     create only; the organiser reads them in the console
 // ===============================================================
 
@@ -35,6 +36,10 @@ service cloud.firestore {
     function requestDoc(id) { return /databases/$(database)/documents/requests/$(id); }
     function blockDoc(a, b) { return /databases/$(database)/documents/blocks/$(a + '_' + b); }
     function isMember() { return isAuthenticated() && exists(userDoc(uid())); }
+    // Organisers can read requests for the weekly count, but never phone numbers.
+    function isAdmin() {
+      return isAuthenticated() && exists(/databases/$(database)/documents/admins/$(uid()));
+    }
     function me() { return get(userDoc(uid())).data; }
     function next() { return request.resource.data; }
     function changesOnly(fields) {
@@ -130,7 +135,7 @@ service cloud.firestore {
 
     // ---------- Seat requests ----------
     match /requests/{requestId} {
-      allow read: if isAuthenticated() && (resource.data.rider == uid() || resource.data.driver == uid());
+      allow read: if isAuthenticated() && (resource.data.rider == uid() || resource.data.driver == uid() || isAdmin());
 
       allow create: if isMember() && isValidRequest(next())
         && requestId == next().rideId + '_' + uid()
@@ -209,6 +214,11 @@ service cloud.firestore {
         && blockId == uid() + '_' + next().who
         && next().createdAt == request.time;
       allow delete: if isAuthenticated() && resource.data.by == uid();
+    }
+
+    // ---------- Organisers ----------
+    match /admins/{userId} {
+      allow get: if isOwner(userId); // no writes from the app, ever
     }
 
     // ---------- Reports ----------

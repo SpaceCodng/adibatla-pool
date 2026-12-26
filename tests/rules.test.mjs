@@ -148,6 +148,19 @@ test('reports can be sent but never read', async () => {
   await ok(send()); await no(send({ by: 'eve' })); await no(send({ why: 'x'.repeat(900) }));
   await no(getDocs(collection(db('rita'), 'reports')));
 });
+test('only organisers read all requests, and never phone numbers', async () => {
+  await ask('rita');
+  const week = d => getDocs(query(collection(d, 'requests'), where('startsAt', '>=', inHours(-99)), where('startsAt', '<', inHours(99))));
+  await no(week(db('eve')));
+  await no(setDoc(doc(db('eve'), 'admins/eve'), { ok: true }));
+  await seed(d => setDoc(doc(d, 'admins/eve'), {}));
+  await ok(week(db('eve'))); await no(week(db('eve', false)));
+  await no(getDoc(doc(db('rob'), 'admins/eve'))); await no(getDocs(collection(db('eve'), 'admins')));
+  await accept('rita', 1);
+  await no(getDoc(doc(R(db('eve'), 'rita'), 'private/rider'))); await no(getDoc(doc(db('eve'), 'users/rita')));
+  await no(updateDoc(R(db('eve'), 'rita'), { status: 'declined', updatedAt: now() }));
+  await no(setDoc(doc(db('eve'), 'admins/rob'), {})); await no(deleteDoc(doc(db('eve'), 'admins/eve')));
+});
 test('deleting an account can remove everything it owns', async () => {
   await ask('rita'); await accept('rita', 1); await ask('rob');
   const d = db('rita');

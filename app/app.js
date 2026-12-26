@@ -42,14 +42,14 @@ const live = q => q.status === 'pending' || q.status === 'accepted';
 /* ---------- live data ---------- */
 let user = null, profile, rides = [], myRides = [], asked = [], incoming = [], blocks = [];
 const oldRides = new Map(), contacts = new Map();
-let stops = [];
+let stops = [], admin = false, stats = null;
 const F = { dir: new Date().getHours() < 12 ? 'out' : 'back', stop: 0, vehicle: 'all', date: null };
 const rideBy = id => rides.find(r => r.id === id) || myRides.find(r => r.id === id) || oldRides.get(id);
 const isBlocked = who => blocks.some(b => b.who === who);
 
 function stopListening() {
   stops.forEach(f => f()); stops = [];
-  profile = undefined; rides = []; myRides = []; asked = []; incoming = []; blocks = []; F.date = null;
+  profile = undefined; rides = []; myRides = []; asked = []; incoming = []; blocks = []; F.date = null; admin = false; stats = null;
   oldRides.clear(); contacts.clear();
 }
 function listen(q, set) {
@@ -61,6 +61,7 @@ async function loadProfile() {
   profile = snap.exists() ? snap.data() : null;
   if (!profile) return;
   F.stop = profile.stop;
+  D.getDoc(ref('admins', user.uid)).then(s => { admin = s.exists(); if (admin) refresh(); }).catch(console.error);
   const mine = field => [D.where(field, '==', user.uid)];
   listen(D.query(col('rides'), D.where('status', '==', 'open'), D.where('startsAt', '>', D.Timestamp.now()), D.orderBy('startsAt'), D.limit(200)), x => rides = x);
   listen(D.query(col('rides'), ...mine('driver')), x => myRides = x);
@@ -247,11 +248,43 @@ function editPage(id) {
 const usesPassword = () => user.providerData.some(p => p.providerId === 'password');
 const accountPage = () => `<h1>Account</h1><p class="soft">${esc(user.email)}</p>${profileForm(profile, false)}
   ${blocks.length ? `<section><h2>People you blocked</h2>${blocks.map(b => `<div class="panel sign-row"><span>${esc([...asked, ...incoming].flatMap(q => [[q.driver, q.driverName], [q.rider, q.riderName]]).find(x => x[0] === b.who)?.[1] || 'Member')}</span><button type="button" class="btn plain" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join('')}</section>` : ''}
-  <section><button type="button" class="btn plain" data-act="signout">Sign out</button></section>
+  <section class="actions">${admin ? '<a class="btn plain" href="#/stats">Weekly count</a>' : ''}<button type="button" class="btn plain" data-act="signout">Sign out</button></section>
   <details class="panel"><summary>Delete my account</summary><form data-form="delete" novalidate>
     <p>This cancels your upcoming rides and seats, then deletes your profile, rides and requests. It can't be undone.</p>
     ${usesPassword() ? field('delpass', 'Your password', 'password', 'autocomplete="current-password"') : '<p>Google will ask you to confirm it\'s you.</p>'}
     ${error}<button class="btn danger">Delete my account</button></form></details>`;
+
+/* ---------- weekly count, organisers only ---------- */
+// Weeks run Monday to Sunday in India time, and a ride counts in the week it runs.
+async function loadStats() {
+  stats = { loading: true };
+  try {
+    const today = dayKey(new Date()), DAY = 24 * HOUR, monday = +new Date(`${today}T00:00:00+05:30`) - (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7 * DAY;
+    const between = name => D.getDocs(D.query(col(name), D.where('startsAt', '>=', D.Timestamp.fromMillis(monday - 28 * DAY)), D.where('startsAt', '<', D.Timestamp.fromMillis(monday + 7 * DAY)))).then(s => s.docs.map(d => d.data()));
+    const [allRides, allReqs] = await Promise.all([between('rides'), between('requests')]);
+    stats = { weeks: [0, 1, 2, 3, 4].map(n => {
+      const from = monday - n * 7 * DAY, inWeek = x => +start(x) >= from && +start(x) < from + 7 * DAY;
+      const r = allRides.filter(x => inWeek(x) && x.status === 'open'), q = allReqs.filter(inWeek);
+      return { from: new Date(from), offered: r.length, accepted: q.filter(x => x.status === 'accepted').length,
+        shared: r.filter(x => gone(x) && x.taken > 0).length, active: new Set([...r.map(x => x.driver), ...q.map(x => x.rider)]).size };
+    }) };
+  } catch (e) { console.error(e); stats = { failed: true }; }
+  if (location.hash.startsWith('#/stats')) render();
+}
+function statsPage() {
+  const back = '<a class="back" href="#/account">Back to Account</a><h1>Weekly count</h1>';
+  if (!admin) return `${back}<div class="empty"><p>Only the organiser can see this page.</p><p class="soft">Your member ID: <code>${esc(user.uid)}</code></p></div>`;
+  if (!stats) loadStats();
+  if (stats.loading) return `${back}<p class="soft">Counting…</p>`;
+  if (stats.failed) return `${back}<div class="empty"><p>Could not load the count.</p><button type="button" class="btn plain" data-act="recount">Try again</button></div>`;
+  const d = x => fmtDay(x, { day: 'numeric', month: 'short' });
+  return `${back}<div class="panel"><table class="counts"><thead><tr><th scope="col">Week from</th><th scope="col">Rides offered</th><th scope="col">Seats accepted</th><th scope="col">Rides shared</th><th scope="col">Active members</th></tr></thead>
+    <tbody>${stats.weeks.map((w, i) => `<tr><th scope="row">${i ? d(w.from) : 'This week'}</th><td>${w.offered}</td><td>${w.accepted}</td><td>${w.shared}</td><td>${w.active}</td></tr>`).join('')}</tbody></table>
+    <button type="button" class="btn plain" data-act="recount">Count again</button></div>
+  <div class="prose"><p class="soft">Weeks run Monday to Sunday. Cancelled rides are left out. This week includes rides still to come.</p>
+  <p class="soft"><strong>Rides shared</strong> left with at least one accepted rider. The app can't confirm that people actually travelled.</p>
+  <p class="soft"><strong>Active members</strong> offered a ride or asked for a seat that week. Deleted accounts drop out of past weeks.</p></div>`;
+}
 const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? 'find' : ''}">Back</a><h1>Privacy and safety</h1>
   <p>This is a small trial for people who already travel between LB Nagar and Adibatla. It is not a taxi service and is not connected to any employer.</p>
   <h2>What we store</h2><ul><li>Your email, name, mobile number, optional UPI ID and usual stop</li><li>Rides you offer and seats you ask for</li><li>People you block, and reports you send</li></ul>
@@ -262,7 +295,7 @@ const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? '
   <h2>Questions</h2><p>Contact the organiser who invited you.</p></div>`;
 
 /* ---------- drawing ---------- */
-const PAGES = { find: findPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, account: accountPage };
+const PAGES = { find: findPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, account: accountPage, stats: statsPage };
 let ready = false, drawn = '';
 function render(moved) {
   const [name, ...args] = location.hash.replace(/^#\//, '').split('/').filter(Boolean);
@@ -278,7 +311,7 @@ function render(moved) {
   else html = PAGES[page](...args);
   $('#app').innerHTML = html; drawn = signedUp && name !== 'privacy' ? page : '';
   $('.tabs').hidden = !signedUp;
-  const tab = { ride: 'find', edit: 'trips' }[page] || page;
+  const tab = { ride: 'find', edit: 'trips', stats: 'account' }[page] || page;
   document.querySelectorAll('.tabs a').forEach(a => signedUp && name !== 'privacy' && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const n = incoming.filter(q => q.status === 'pending' && !gone(q)).length;
   $('#badge').hidden = !n; $('#badge').textContent = n;
@@ -384,6 +417,7 @@ async function deleteAccount(password) {
 }
 
 const acts = {
+  recount() { stats = null; render(); },
   mode() { joining = !joining; render(); },
   swap() { F.dir = F.dir === 'out' ? 'back' : 'out'; F.date = null; render(); },
   date(d) { F.date = d.val; render(); },

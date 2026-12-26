@@ -15,3 +15,8 @@ button:disabled { opacity: .55; cursor: wait; }
 .check { align-items: flex-start; } .check input { margin-top: 3px; }
 .panel form > * + * { margin-top: 12px; }
 .sign h1 .to.fit { font-size: clamp(22px, 7.2vw, 34px); }
+.counts { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.counts th, .counts td { padding: 10px 4px; text-align: right; border-top: 1px solid var(--line); vertical-align: bottom; }
+.counts th { font-weight: 400; font-size: 14px; color: var(--soft); line-height: 1.25; }
+.counts thead th { border-top: 0; } .counts th:first-child { text-align: left; }
+.counts tbody tr:first-child { font-weight: 600; } .counts tbody tr:first-child th { color: var(--ink); font-weight: 600; }
