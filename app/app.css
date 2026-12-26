@@ -240,3 +240,22 @@ section.mine.first { margin: 0 0 22px; } #live > .panel { margin: 0 0 22px; } #l
 @media (min-width: 760px) and (max-width: 940px) { .tabs { gap: 0; } .tabs a { padding: 0 9px; } .bar > div { gap: 10px; } }
 .choice.four { display: grid; grid-template-columns: repeat(4, 1fr); } .choice.four span { padding: 0 4px; }
 .actions { align-items: center; }
+
+/* ---------- live trip ---------- */
+.livecols { display: flex; flex-direction: column; }
+.mapbox { padding: 8px; order: -1; } .mapbox p { padding: 0 6px 2px; margin-top: 8px; }
+#map { height: 34vh; min-height: 220px; border-radius: 8px; background: var(--tint); z-index: 0; font: 13px/1.4 var(--body); }
+.carpin { display: grid; place-items: center; border-radius: 50%; background: var(--yellow); border: 3px solid var(--ink); color: var(--ink); } .carpin .ic { width: 24px; height: 24px; }
+.otp { display: grid; justify-items: start; gap: 2px; padding: 14px 16px; border-radius: 10px; background: #fdf0b8; }
+.otp strong { font: 800 38px/1.2 var(--display); letter-spacing: .18em; font-variant-numeric: tabular-nums; }
+.progress { list-style: none; margin: 18px 0 0; padding: 0; display: flex; }
+.progress li { flex: 1; position: relative; padding: 20px 2px 0; text-align: center; font-size: 13px; line-height: 1.25; color: var(--soft); }
+.progress li::before { content: ""; position: absolute; top: 6px; left: -50%; width: 100%; height: 4px; background: var(--line); } .progress li:first-child::before { display: none; }
+.progress li::after { content: ""; position: absolute; top: 0; left: calc(50% - 8px); width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--edge); }
+.progress li.on { color: var(--ink); } .progress li.on::before { background: var(--sign); } .progress li.on::after { border-color: var(--sign); background: var(--sign); }
+.progress li[aria-current] { font-weight: 700; } .progress li[aria-current]::after { background: var(--yellow); }
+#calls { margin-top: 12px; } #calls:empty { display: none; }
+#trip .say { margin-top: 0; } #trip .say input { max-width: 150px; font-size: 20px; letter-spacing: .15em; }
+@media (max-width: 759px) { [data-page=chat] .chat ul { max-height: max(180px, calc(100dvh - 590px)); } }
+@media (min-width: 860px) { .livecols { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; align-items: start; } .livecols > .mapbox { order: 0; position: sticky; top: 80px; } #map { height: 62vh; } }
+#map .leaflet-tooltip { font-size: 12px; padding: 2px 6px; color: var(--ink); }

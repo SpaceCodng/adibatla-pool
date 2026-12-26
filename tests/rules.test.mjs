@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { initializeTestEnvironment, assertFails as no, assertSucceeds as ok } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp as now, setDoc, setLogLevel, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, orderBy, query, serverTimestamp as now, setDoc, setLogLevel, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 setLogLevel('silent');
 let env;
@@ -340,4 +340,43 @@ test('now: arrival uses the driver\'s own stops for ratings', async () => {
   await startNow(); await askNow('rita'); await accept('rita', 1);
   const give = () => { const d = db('rita'), b = writeBatch(d); b.set(doc(d, 'ratings/r_rita_r'), { request: 'r_rita', by: 'rita', to: 'dan', stars: 5, createdAt: now() }); b.set(doc(d, 'scores/dan'), { sum: 5, count: 1, last: 'r_rita_r' }); return b.commit(); };
   await no(give()); await seed(d => updateDoc(doc(d, 'rides/r'), { startsAt: mins(-19) })); await ok(give());
+});
+
+/* ---------- Trip: code, status, position ---------- */
+const CODE = uid => doc(R(db(uid), 'rita'), 'private/code');
+const step = (s, x = {}, d = db('dan')) => updateDoc(R(d, 'rita'), { step: s, updatedAt: now(), ...x });
+const onRide = async (m = 0) => { await startNow(m, { seats: 2 }); await askNow('rita'); await accept('rita', 1); };
+const spot = (x = {}, uid = 'dan') => setDoc(doc(db(uid), 'rides/r/live/driver'), { lat: 17.32, lng: 78.56, at: now(), ...x });
+const look = uid => getDoc(doc(db(uid), 'rides/r/live/driver'));
+
+test('trip: only the rider makes and sees the pickup code', async () => {
+  await startNow(); await askNow('rita'); await no(setDoc(CODE('rita'), { code: '1234' })); await accept('rita', 1);
+  for (const bad of ['123', '12345', 'abcd', 1234]) await no(setDoc(CODE('rita'), { code: bad }));
+  await no(setDoc(CODE('dan'), { code: '1234' })); await ok(getDoc(CODE('rita'))); await ok(setDoc(CODE('rita'), { code: '1234' }));
+  await ok(getDoc(CODE('rita'))); await no(getDoc(CODE('dan'))); await no(getDoc(CODE('eve'))); await no(setDoc(CODE('rita'), { code: '9999' })); await no(deleteDoc(CODE('dan')));
+});
+test('trip: status only moves forward, and starting needs the code', async () => {
+  await onRide(); await no(step('riding', { code: '1234' })); await setDoc(CODE('rita'), { code: '1234' });
+  await no(step('coming', {}, db('rita'))); await no(step('coming', {}, db('eve'))); await no(step('flying')); await no(step('done')); await no(step('coming', { code: '0000' }));
+  await ok(step('coming')); await ok(step('here')); await no(step('coming')); await no(step('riding')); await no(step('riding', { code: '1235' })); await no(step('riding', { code: '1234', status: 'declined' }));
+  await ok(step('riding', { code: '1234' })); await no(step('done', { code: '0000' })); await ok(step('done')); await no(step('riding', { code: '1234' }));
+});
+test('trip: status needs an accepted seat, near the ride time', async () => {
+  await startNow(); await askNow('rita'); await no(step('coming')); await no(askNow('rob', { step: 'done' })); await no(askNow('rob', { code: '1111' }));
+  await ask('rob').catch(() => {}); START = inHours(5); await seed(d => setDoc(doc(d, 'rides/r'), ride())); await seed(d => setDoc(R(d, 'rita'), req('rita', { status: 'accepted' }))); await no(step('coming')); await no(spot());
+  await seed(d => updateDoc(doc(d, 'rides/r'), { startsAt: mins(50) })); await ok(step('coming')); await ok(spot());
+  await seed(d => updateDoc(doc(d, 'rides/r'), { startsAt: mins(-109) })); await no(step('here')); await no(spot()); await no(look('rita')); await ok(look('dan'));
+});
+test('trip: asking again starts a fresh trip', async () => {
+  await onRide(); await ok(step('coming')); const d = db('rita'), b = writeBatch(d);
+  b.update(R(d, 'rita'), { status: 'cancelled', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken: 0 }); await ok(b.commit());
+  await no(updateDoc(R(d, 'rita'), { status: 'pending', updatedAt: now() }));
+  await ok(updateDoc(R(d, 'rita'), { status: 'pending', updatedAt: now(), step: deleteField(), code: deleteField() }));
+});
+test('trip: only riders on board see where the driver is', async () => {
+  await onRide(); await askNow('rob'); await ok(spot()); await ok(spot({ lat: 17.3 }));
+  for (const bad of [{ lat: 95 }, { lng: '78' }, { at: inHours(-1) }, { speed: 40 }]) await no(spot(bad));
+  await no(spot({}, 'rita')); await ok(look('rita')); await no(look('rob')); await no(look('eve')); await no(getDocs(collection(db('rita'), 'rides/r/live')));
+  await setDoc(CODE('rita'), { code: '1234' }); await step('riding', { code: '1234' }); await ok(look('rita')); await step('done'); await no(look('rita'));
+  await no(deleteDoc(doc(db('rita'), 'rides/r/live/driver'))); await ok(updateDoc(doc(db('dan'), 'rides/r'), { status: 'cancelled' })); await no(spot()); await ok(deleteDoc(doc(db('dan'), 'rides/r/live/driver')));
 });
