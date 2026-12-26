@@ -11,7 +11,7 @@ const db = (uid, verified = true) => env.authenticatedContext(uid, { email: uid 
 const inHours = h => Timestamp.fromMillis(Date.now() + h * 3600e3);
 const PHONE = { dan: '9000000001', rita: '9000000002', rob: '9000000003', eve: '9000000004' };
 const user = (uid, x = {}) => ({ name: uid, phone: PHONE[uid], upi: uid + '@upi', stop: 0, role: 'both', adult: true, createdAt: now(), ...x });
-const ride = (x = {}) => ({ driver: 'dan', driverName: 'dan', dir: 'out', vehicle: 'car', model: 'Grey Swift', home: 0, startsAt: START, seats: 2, taken: 0, cost: 60, helmet: false, note: '', status: 'open', createdAt: now(), ...x });
+const ride = (x = {}) => ({ driver: 'dan', driverName: 'dan', dir: 'out', vehicle: 'car', model: 'Grey Swift', home: 0, startsAt: START, seats: 2, taken: 0, cost: 50, helmet: false, note: '', status: 'open', createdAt: now(), ...x });
 const req = (uid, x = {}) => ({ rideId: 'r', rider: uid, riderName: uid, driver: 'dan', driverName: 'dan', stop: 0, startsAt: START, status: 'pending', createdAt: now(), updatedAt: now(), ...x });
 let START;
 const seed = fn => env.withSecurityRulesDisabled(c => fn(c.firestore()));
@@ -51,8 +51,9 @@ test('the app\'s own ride queries work', async () => {
 test('posting rides', async () => {
   const d = db('dan');
   await ok(setDoc(doc(d, 'rides/new'), ride()));
+  await ok(setDoc(doc(d, 'rides/far'), ride({ dir: 'back', further: 'Koti' })));
   await ok(setDoc(doc(d, 'rides/bike'), ride({ vehicle: 'bike', seats: 1, cost: 40 })));
-  for (const bad of [{ driver: 'rita' }, { driverName: 'Someone else' }, { cost: 71 }, { cost: -1 }, { cost: '60' }, { vehicle: 'bike', seats: 2, cost: 30 }, { vehicle: 'bike', seats: 1, cost: 41 }, { seats: 9 }, { taken: 1 }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 30) }, { note: 'x'.repeat(121) }, { createdAt: inHours(-9) }, { extra: 1 }, { status: 'cancelled' }]) await no(setDoc(doc(d, 'rides/bad'), ride(bad)));
+  for (const bad of [{ driver: 'rita' }, { driverName: 'Someone else' }, { cost: 51 }, { further: 'x'.repeat(61) }, { further: 5 }, { cost: -1 }, { cost: '50' }, { vehicle: 'bike', seats: 2, cost: 30 }, { vehicle: 'bike', seats: 1, cost: 41 }, { seats: 9 }, { taken: 1 }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 30) }, { note: 'x'.repeat(121) }, { createdAt: inHours(-9) }, { extra: 1 }, { status: 'cancelled' }]) await no(setDoc(doc(d, 'rides/bad'), ride(bad)));
 });
 test('only the driver edits, and only safe fields', async () => {
   const r = doc(db('dan'), 'rides/r');
@@ -65,6 +66,13 @@ test('only the driver edits, and only safe fields', async () => {
   await ok(updateDoc(r, { status: 'cancelled' }));
   await no(updateDoc(r, { status: 'open' }));
   await ok(deleteDoc(r));
+});
+test('rides posted before the limit changed still work', async () => {
+  await seed(d => setDoc(doc(d, 'rides/r'), ride({ cost: 70 })));
+  await ask('rita'); await ok(accept('rita', 1));
+  const r = doc(db('dan'), 'rides/r');
+  await ok(updateDoc(r, { further: 'Koti' })); await no(updateDoc(r, { further: 'x'.repeat(61) }));
+  await ok(updateDoc(r, { status: 'cancelled' }));
 });
 test('asking for a seat', async () => {
   for (const bad of [{ rider: 'rob' }, { riderName: 'Other' }, { status: 'accepted' }, { driver: 'eve' }, { startsAt: inHours(40) }, { extra: 1 }, { stop: 9 }]) await no(ask('rita', bad));

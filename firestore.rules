@@ -8,9 +8,10 @@ rules_version = '2';
 //   adult true, createdAt (immutable)
 // rides/{rideId}                   members can read; no phone or email here
 //   driver uid, driverName, dir out|back, vehicle car|bike, model 1-40, home 0-6,
-//   startsAt, seats 1-4 (bike 1), taken 0..seats, cost 0-70 (bike 0-40),
+//   startsAt, seats 1-4 (bike 1), taken 0..seats, cost 0-50 (bike 0-40),
+//   further 0-60 (optional: place beyond LB Nagar),
 //   helmet bool, note 0-120, status open|cancelled, createdAt
-//   Only model, seats, note and helmet can be edited after posting.
+//   Only model, seats, note, helmet and further can be edited after posting.
 // requests/{rideId_riderUid}       only that rider and that driver can read
 //   rideId, rider, riderName, driver, driverName, stop 0-6, startsAt,
 //   status pending|accepted|declined|cancelled|ridecancelled, createdAt, updatedAt
@@ -59,12 +60,14 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
     function isValidRide(d) {
-      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
+      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further'])
         && d.keys().hasAll(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
         && text(d.driver, 1, 128) && text(d.driverName, 2, 40)
         && d.dir in ['out', 'back']
         && text(d.model, 1, 40) && text(d.note, 0, 120)
+        && text(d.get('further', ''), 0, 60)
         && whole(d.home, 0, 6)
+        // Early rides could cost up to 70, so they must stay editable. New cars: see create.
         && ((d.vehicle == 'car' && whole(d.seats, 1, 4) && whole(d.cost, 0, 70))
           || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, 40)))
         && whole(d.taken, 0, d.seats)
@@ -98,6 +101,7 @@ service cloud.firestore {
       allow create: if isMember() && isValidRide(next())
         && next().driver == uid() && next().driverName == me().name
         && next().taken == 0 && next().status == 'open'
+        && next().cost <= 50
         && next().createdAt == request.time
         && next().startsAt > request.time
         && next().startsAt < request.time + duration.value(9, 'd');
@@ -105,7 +109,7 @@ service cloud.firestore {
       allow update: if isMember() && isValidRide(next()) && (
         (resource.data.driver == uid() && (
           // Edit details. Time, cost and direction stay fixed for people who already asked.
-          (resource.data.status == 'open' && changesOnly(['model', 'seats', 'note', 'helmet']))
+          (resource.data.status == 'open' && changesOnly(['model', 'seats', 'note', 'helmet', 'further']))
           || (resource.data.status == 'open' && next().status == 'cancelled' && changesOnly(['status']))
           // Accepting or removing a rider moves the seat count by one.
           || (changesOnly(['taken']) && math.abs(next().taken - resource.data.taken) == 1)

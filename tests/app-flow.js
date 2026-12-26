@@ -39,15 +39,18 @@ export default async function flow() {
     ck('sign up, confirm email, profile', true);
     await nav('#/post'); send('post'); await wait('model error', () => text().includes('Add the colour'));
     fill({ model: 'Grey Swift', cost: '500', seats: '1' }); const days = $$('[name=days]'); pick('days', days[1].value); pick('days', days[2].value);
-    send('post'); await wait('cost error', () => text().includes('₹0 to ₹70')); ck('cost limit', true);
-    fill({ cost: '55', note: '<img src=x onerror=window.pwn=1>' }); send('post');
+    send('post'); await wait('cost error', () => text().includes('₹0 to ₹50')); ck('cost limit', true);
+    fill({ cost: '51' }); send('post'); await wait('₹51 refused', () => $('.error').innerText.includes('₹50'));
+    fill({ cost: '45', home: '2', further: 'Koti <i>stand' }); send('post'); await wait('further needs LB Nagar', () => $('.error').innerText.includes('LB Nagar Metro')); ck('further place needs LB Nagar', true);
+    fill({ home: '0', note: '<img src=x onerror=window.pwn=1>' }); send('post');
     await wait('two rides', () => $$('[data-act=cancelRide]').length === 2); ck('offer rides on two days', true);
-    await click('#app a[href^="#/edit/"]'); await wait('edit form', () => $('[data-form=edit]')); fill({ model: 'Red i20' }); send('edit');
+    await click('#app a[href^="#/edit/"]'); await wait('edit form', () => $('[data-form=edit]')); ck('edit keeps the further place', $('[name=further]').value === 'Koti <i>stand'); fill({ model: 'Red i20' }); send('edit');
     await wait('edited', () => location.hash === '#/trips'); await signOut();
 
     await join('rider', { name: 'Riya Rider', phone: '9000000002', upi: '' });
     if (!text().includes('to\nAdibatla')) await click('#swap');
     await wait('rides listed', () => text().includes('Dana <b>Driver')); ck('rider sees the ride, names shown as plain text', !$('#app b'));
+    ck('further place shows in the list as plain text', text().includes('Coming from Koti <i>stand') && !$('#app i'));
     ck('edit shows for riders', text().includes('Red i20'));
     const ride = $('.board a.ride').getAttribute('href').split('/').pop();
     await nav('#/ride/' + ride); ck('no phone before asking', !text().includes('90000') && !window.pwn);
