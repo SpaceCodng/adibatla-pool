@@ -114,7 +114,7 @@ export default async function flow() {
     const admin = c => fetch(`http://127.0.0.1:8080/v1/projects/demo-pool/databases/(default)/documents/${c}`, { headers: { Authorization: 'Bearer owner' } }).then(r => r.json());
     const deep = async c => (await (await fetch(DB.slice(0, -1) + ':runQuery', { method: 'POST', ...boss, body: JSON.stringify({ structuredQuery: { from: [{ collectionId: c, allDescendants: true }] } }) })).json()).filter(x => x.document).length;
     const chats = [await deep('messages'), await deep('lost'), await deep('private')]; ck(`no chats or numbers left behind (${chats})`, chats.every(n => n === 0));
-    const left = await Promise.all(['users', 'rides', 'requests', 'blocks', 'scores'].map(async c => (await admin(c)).documents?.length || 0));
+    const left = await Promise.all(['users', 'rides', 'requests', 'blocks', 'scores', 'wanted'].map(async c => (await admin(c)).documents?.length || 0));
     ck(`nothing left behind (${left})`, left.every(n => n === 0));
   } catch (e) { log.push('STOPPED ' + e.message); }
   return log.join('\n');

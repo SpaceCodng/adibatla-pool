@@ -13,7 +13,7 @@ This is a small trial. It checks email addresses, not identity, licences or insu
 - `demo/` is the demo.
 - `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit or a stop time, change it in `firestore.rules` too.
 - `firestore.rules` controls who can read and change data.
-- `tests/` runs only against the local Firebase emulators. The commands are at the top of each file.
+- `tests/` runs only against the local Firebase emulators. The commands are at the top of each file. `app-flow.js` covers planned rides, `now-flow.js` covers Ride now.
 - `app/fonts/` holds the Overpass font (SIL Open Font License, see `OFL.txt`).
 
 ## Publishing

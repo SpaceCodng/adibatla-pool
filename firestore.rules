@@ -12,9 +12,16 @@ rules_version = '2';
 //   further 0-60 (optional: place beyond LB Nagar),
 //   helmet bool, note 0-120, status open|cancelled, createdAt
 //   Only model, seats, note, helmet and further can be edited after posting.
+//   "Ride now" posts also have from and to, stops 0-7 where the driver starts and finishes.
+//   They leave within 30 minutes and take riders until 30 minutes after leaving, or arrival if sooner.
+//   Their cost is for the whole road; the app shows each rider a share for their part of it.
 // requests/{rideId_riderUid}       only that rider, that driver and organisers can read
 //   rideId, rider, riderName, driver, driverName, stop 0-6, startsAt,
-//   status pending|accepted|declined|cancelled|ridecancelled, createdAt, updatedAt
+//   status pending|accepted|declined|cancelled|ridecancelled|invited, createdAt, updatedAt
+//   For "Ride now", stop is the pickup and drop is where they get off, both 0-7.
+//   invited: a driver offered a seat to someone in wanted; the rider then accepts or cancels
+// wanted/{uid}                     members can read; "I need a ride now", one per member
+//   rider, riderName, from 0-7, to 0-7, createdAt; drivers can answer it for 30 minutes
 // requests/{id}/private/rider      { phone }       driver reads it only once accepted
 // requests/{id}/private/driver     { phone, upi }  rider reads it only once accepted
 //   phone is '' until that person chooses to share it
@@ -61,10 +68,30 @@ service cloud.firestore {
       return value is int && value >= min && value <= max;
     }
 
-    // Expected arrival. Minutes from each home stop to the other end; keep in step with STOPS in data.js.
-    function arrival(ride) {
-      return ride.startsAt + duration.value([48, 42, 37, 32, 25, 19, 13][ride.home], 'm');
+    // Minutes from LB Nagar to each stop; keep in step with STOPS in data.js.
+    function minutes(a, b) {
+      let m = [0, 6, 11, 16, 23, 29, 35, 48];
+      return duration.value(math.abs(m[a] - m[b]), 'm');
     }
+    function isNow(ride) { return 'from' in ride; }
+    // Expected arrival. Planned rides always run between a home stop and Adibatla.
+    function arrival(ride) {
+      return ride.startsAt + (isNow(ride) ? minutes(ride.from, ride.to) : minutes(ride.home, 7));
+    }
+    // Planned rides take riders until they leave, "Ride now" posts a little longer.
+    function takesRiders(ride) {
+      return ride.status == 'open' && (isNow(ride)
+        ? request.time < ride.startsAt + duration.value(30, 'm') && request.time < arrival(ride)
+        : request.time < ride.startsAt);
+    }
+    // The rider's part of the road lies on the driver's way, and the driver hasn't passed the pickup.
+    function onTheWay(ride, stop, drop) {
+      return (ride.from < ride.to
+          ? ride.from <= stop && stop < drop && drop <= ride.to
+          : ride.from >= stop && stop > drop && drop >= ride.to)
+        && request.time < ride.startsAt + minutes(ride.from, stop) + duration.value(1, 'm');
+    }
+    function noBlocks(a, b) { return !exists(blockDoc(a, b)) && !exists(blockDoc(b, a)); }
 
     // ---------- Validators (used on create and update) ----------
     function isValidUser(d) {
@@ -79,7 +106,7 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
     function isValidRide(d) {
-      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further'])
+      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further', 'from', 'to'])
         && d.keys().hasAll(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
         && text(d.driver, 1, 128) && text(d.driverName, 2, 40)
         && d.dir in ['out', 'back']
@@ -92,17 +119,21 @@ service cloud.firestore {
         && whole(d.taken, 0, d.seats)
         && d.helmet is bool
         && d.status in ['open', 'cancelled']
-        && d.startsAt is timestamp && d.createdAt is timestamp;
+        && d.startsAt is timestamp && d.createdAt is timestamp
+        && ((!('from' in d) && !('to' in d))
+          || (whole(d.from, 0, 7) && whole(d.to, 0, 7) && d.from != d.to
+            && d.dir == (d.from < d.to ? 'out' : 'back')
+            && d.home == (d.from < d.to ? d.from : d.to)));
     }
     // More seats, lower share, so a full big car still only covers its petrol.
     function fairCost(d) { return d.cost <= (d.seats > 4 ? 35 : 50); }
     function isValidRequest(d) {
-      return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
+      return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt', 'drop'])
         && d.keys().hasAll(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
         && text(d.rideId, 1, 64) && text(d.rider, 1, 128) && text(d.driver, 1, 128)
         && text(d.riderName, 2, 40) && text(d.driverName, 2, 40)
-        && whole(d.stop, 0, 6)
-        && d.status in ['pending', 'accepted', 'declined', 'cancelled', 'ridecancelled']
+        && ('drop' in d ? whole(d.stop, 0, 7) && whole(d.drop, 0, 7) : whole(d.stop, 0, 6))
+        && d.status in ['pending', 'accepted', 'declined', 'cancelled', 'ridecancelled', 'invited']
         && d.startsAt is timestamp && d.createdAt is timestamp
         && d.updatedAt == request.time;
     }
@@ -131,8 +162,9 @@ service cloud.firestore {
         && next().taken == 0 && next().status == 'open'
         && fairCost(next())
         && next().createdAt == request.time
-        && next().startsAt > request.time
-        && next().startsAt < request.time + duration.value(9, 'd');
+        && (isNow(next())
+          ? next().startsAt > request.time - duration.value(5, 'm') && next().startsAt < request.time + duration.value(35, 'm')
+          : next().startsAt > request.time && next().startsAt < request.time + duration.value(9, 'd'));
 
       allow update: if isMember() && isValidRide(next()) && (
         (resource.data.driver == uid() && (
@@ -144,6 +176,7 @@ service cloud.firestore {
           || (changesOnly(['taken']) && math.abs(next().taken - resource.data.taken) == 1)
         ))
         || riderGivesUpSeat(rideId)
+        || riderTakesOffer(rideId)
       );
 
       allow delete: if isAuthenticated() && resource.data.driver == uid() && resource.data.status == 'cancelled';
@@ -173,35 +206,61 @@ service cloud.firestore {
         && getAfter(path).data.status == 'cancelled';
     }
 
+    // A rider may take exactly one seat, and only while accepting an offer from that driver.
+    function riderTakesOffer(rideId) {
+      let path = requestDoc(rideId + '_' + uid());
+      return changesOnly(['taken'])
+        && next().taken == resource.data.taken + 1
+        && get(path).data.status == 'invited'
+        && getAfter(path).data.status == 'accepted';
+    }
+
+    // ---------- "I need a ride now" ----------
+    match /wanted/{userId} {
+      allow read: if isMember();
+      allow create, update: if isOwner(userId) && isMember() && isValidWanted(next());
+      allow delete: if isOwner(userId);
+
+      function isValidWanted(d) {
+        return d.keys().hasOnly(['rider', 'riderName', 'from', 'to', 'createdAt'])
+          && d.keys().hasAll(['rider', 'riderName', 'from', 'to', 'createdAt'])
+          && d.rider == uid() && d.riderName == me().name
+          && whole(d.from, 0, 7) && whole(d.to, 0, 7) && d.from != d.to
+          && d.createdAt == request.time;
+      }
+    }
+
     // ---------- Seat requests ----------
     match /requests/{requestId} {
       allow read: if isAuthenticated() && (resource.data.rider == uid() || resource.data.driver == uid() || isAdmin());
 
       allow create: if isMember() && isValidRequest(next())
-        && requestId == next().rideId + '_' + uid()
-        && next().rider == uid() && next().riderName == me().name
-        && next().status == 'pending' && next().createdAt == request.time
-        && canAsk(next());
+        && requestId == next().rideId + '_' + next().rider
+        && next().createdAt == request.time
+        && ((next().rider == uid() && next().riderName == me().name && next().status == 'pending' && canAsk(next()))
+          || (next().driver == uid() && next().driverName == me().name && next().status == 'invited' && canInvite(next())));
 
       allow update: if isMember() && isValidRequest(next()) && (
         (resource.data.rider == uid() && (
           // Rider cancels a waiting request.
-          (resource.data.status == 'pending' && next().status == 'cancelled' && changesOnly(['status', 'updatedAt']))
+          (resource.data.status in ['pending', 'invited'] && next().status == 'cancelled' && changesOnly(['status', 'updatedAt']))
+          // Rider accepts a seat the driver offered.
+          || (resource.data.status == 'invited' && next().status == 'accepted' && changesOnly(['status', 'updatedAt'])
+            && takesRiders(get(rideDoc(resource.data.rideId)).data) && seatsMove(resource.data.rideId, 1))
           // Rider gives up a confirmed seat; the seat count must drop in the same write.
           || (resource.data.status == 'accepted' && next().status == 'cancelled'
             && changesOnly(['status', 'updatedAt']) && seatsMove(resource.data.rideId, -1))
           // Rider asks again after cancelling.
           || (resource.data.status == 'cancelled' && next().status == 'pending'
-            && changesOnly(['status', 'updatedAt', 'stop']) && canAsk(next()))
+            && changesOnly(['status', 'updatedAt', 'stop', 'drop']) && canAsk(next()))
         ))
         || (resource.data.driver == uid() && changesOnly(['status', 'updatedAt']) && (
           (resource.data.status == 'pending' && next().status == 'accepted'
-            && get(rideDoc(resource.data.rideId)).data.status == 'open'
-            && resource.data.startsAt > request.time
+            && takesRiders(get(rideDoc(resource.data.rideId)).data)
             && seatsMove(resource.data.rideId, 1))
-          || (resource.data.status == 'pending' && next().status == 'declined')
+          || (resource.data.status in ['pending', 'invited'] && next().status == 'declined')
           || (resource.data.status == 'accepted' && next().status == 'declined' && seatsMove(resource.data.rideId, -1))
-          || (resource.data.status in ['pending', 'accepted'] && next().status == 'ridecancelled'
+          || (resource.data.status in ['pending', 'accepted', 'invited'] && next().status == 'ridecancelled'
             && get(rideDoc(resource.data.rideId)).data.status == 'cancelled')
         ))
       );
@@ -217,11 +276,21 @@ service cloud.firestore {
       }
       function canAsk(d) {
         let ride = get(rideDoc(d.rideId)).data;
-        return ride.status == 'open' && ride.taken < ride.seats
-          && ride.startsAt > request.time && ride.startsAt == d.startsAt
+        return takesRiders(ride) && ride.taken < ride.seats && ride.startsAt == d.startsAt
           && ride.driver == d.driver && ride.driverName == d.driverName
-          && d.driver != uid() && d.stop >= ride.home
-          && !exists(blockDoc(d.driver, uid())) && !exists(blockDoc(uid(), d.driver));
+          && d.driver != uid() && isNow(ride) == ('drop' in d)
+          && (isNow(ride) ? onTheWay(ride, d.stop, d.drop) : d.stop >= ride.home)
+          && noBlocks(d.driver, uid());
+      }
+      // A driver may offer a seat only to someone asking right now, for exactly the trip they asked for.
+      function canInvite(d) {
+        let ride = get(rideDoc(d.rideId)).data;
+        let want = get(/databases/$(database)/documents/wanted/$(d.rider)).data;
+        return ride.driver == uid() && d.rider != uid() && isNow(ride) && 'drop' in d
+          && takesRiders(ride) && ride.taken < ride.seats && ride.startsAt == d.startsAt
+          && want.riderName == d.riderName && want.from == d.stop && want.to == d.drop
+          && want.createdAt > request.time - duration.value(30, 'm')
+          && onTheWay(ride, d.stop, d.drop) && noBlocks(d.rider, uid());
       }
 
       // Lost items: a private chat between this rider and this driver after the ride.
@@ -259,7 +328,7 @@ service cloud.firestore {
         );
         allow create, update: if isMember() && (
           (who == 'rider' && after().rider == uid() && next().keys().hasOnly(['phone']) && next().phone in ['', me().phone])
-          || (who == 'driver' && after().driver == uid() && after().status == 'accepted'
+          || (who == 'driver' && after().driver == uid() && after().status in ['accepted', 'invited']
             && next().keys().hasOnly(['phone', 'upi']) && next().phone in ['', me().phone] && next().upi == me().upi)
         );
         allow delete: if isAuthenticated() && uid() in [before().rider, before().driver];

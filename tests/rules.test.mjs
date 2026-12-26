@@ -20,7 +20,7 @@ const R = (d, uid) => doc(d, 'requests/r_' + uid);
 function ask(uid, x, d = db(uid)) { const b = writeBatch(d); b.set(R(d, uid), req(uid, x)); b.set(doc(R(d, uid), 'private/rider'), { phone: PHONE[uid] }); return b.commit(); }
 function accept(uid, taken, d = db('dan')) { const b = writeBatch(d); b.update(R(d, uid), { status: 'accepted', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken }); b.set(doc(R(d, uid), 'private/driver'), { phone: PHONE.dan, upi: 'dan@upi' }); return b.commit(); }
 
-before(async () => { env = await initializeTestEnvironment({ projectId: 'demo-pool', firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') } }); });
+before(async () => { env = await initializeTestEnvironment({ projectId: process.env.RULES_PROJECT || 'demo-pool', firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') } }); });
 after(() => env.cleanup());
 beforeEach(async () => {
   START = inHours(24);
@@ -156,9 +156,9 @@ const rideWas = (min, x = {}) => seed(async d => {
   for (const u of ['rita', 'rob']) await setDoc(R(d, u), req(u, { startsAt, status: 'accepted' }));
 });
 test('ride times in the rules match the stops in data.js', () => {
-  const mins = [...readFileSync(new URL('../data.js', import.meta.url), 'utf8').matchAll(/min: (\d+)/g)].map(m => +m[1]), end = mins.pop();
-  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').match(/value\(\[([\d, ]+)\]\[ride\.home\]/)[1].split(',').map(Number);
-  assert.deepEqual(rules, mins.map(m => end - m));
+  const mins = [...readFileSync(new URL('../data.js', import.meta.url), 'utf8').matchAll(/min: (\d+)/g)].map(m => +m[1]);
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8').match(/let m = \[([\d, ]+)\]/)[1].split(',').map(Number);
+  assert.deepEqual(rules, mins);
 });
 test('only the driver and accepted riders use the ride chat', async () => {
   await ask('rita'); await ask('rob');
@@ -276,4 +276,68 @@ test('deleting an account can remove everything it owns', async () => {
   await updateDoc(doc(dan, 'rides/r'), { status: 'cancelled' });
   b = writeBatch(dan); b.delete(doc(R(dan, 'rob'), 'private/rider')); b.delete(doc(R(dan, 'rob'), 'private/driver')); b.delete(R(dan, 'rob')); await ok(b.commit());
   await ok(deleteDoc(doc(dan, 'rides/r'))); await ok(deleteDoc(doc(dan, 'users/dan')));
+});
+
+/* ---------- Ride now ---------- */
+const mins = m => inHours(m / 60);
+const nowRide = (x = {}) => ride({ startsAt: START, from: 2, to: 5, home: 2, seats: 1, ...x });
+const nowReq = (uid, x = {}) => req(uid, { stop: 2, drop: 4, ...x });
+const askNow = (uid, x, d = db(uid)) => { const b = writeBatch(d); b.set(R(d, uid), nowReq(uid, x)); b.set(doc(R(d, uid), 'private/rider'), { phone: '' }); return b.commit(); };
+const want = (uid, x = {}) => ({ rider: uid, riderName: uid, from: 2, to: 4, createdAt: now(), ...x });
+const offer = (uid, x, d = db('dan')) => { const b = writeBatch(d); b.set(R(d, uid), nowReq(uid, { status: 'invited', ...x })); b.set(doc(R(d, uid), 'private/driver'), { phone: '', upi: 'dan@upi' }); return b.commit(); };
+const take = (uid, taken, d = db(uid)) => { const b = writeBatch(d); b.update(R(d, uid), { status: 'accepted', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken }); b.set(doc(R(d, uid), 'private/rider'), { phone: '' }); return b.commit(); };
+const startNow = (m = 0, x = {}) => { START = mins(m); return seed(d => setDoc(doc(d, 'rides/r'), nowRide(x))); };
+
+test('now: posting a live ride', async () => {
+  const d = db('dan'); START = mins(0);
+  await ok(setDoc(doc(d, 'rides/n1'), nowRide()));
+  await ok(setDoc(doc(d, 'rides/n2'), nowRide({ dir: 'back', from: 7, to: 1, home: 1, startsAt: mins(30) })));
+  for (const bad of [{ startsAt: mins(-9) }, { startsAt: mins(60) }, { to: 2 }, { to: 8 }, { from: 5, to: 2 }, { home: 0 }, { cost: 51 }, { seats: 6, cost: 50 }, { from: '2' }, { driver: 'eve' }]) await no(setDoc(doc(d, 'rides/bad'), nowRide(bad)));
+  const { to, ...half } = nowRide(); await no(setDoc(doc(d, 'rides/bad'), half));
+  await no(updateDoc(doc(d, 'rides/n1'), { to: 6 })); await no(updateDoc(doc(d, 'rides/n1'), { startsAt: mins(20) }));
+});
+test('now: asking only for a part of the road still ahead of the driver', async () => {
+  await startNow();
+  for (const bad of [{ stop: 1 }, { drop: 6 }, { stop: 4, drop: 2 }, { stop: 3, drop: 3 }, { status: 'accepted' }, { status: 'invited' }]) await no(askNow('rita', bad));
+  await no(ask('rita', { stop: 2 }));
+  await ok(askNow('rita')); await ok(accept('rita', 1));
+  await no(askNow('rob')); await no(askNow('eve', { rider: 'rob' }));
+  await startNow(-8); await no(askNow('eve', { stop: 2 })); await ok(askNow('eve', { stop: 4, drop: 5 }));
+});
+test('now: closes on arrival or 30 minutes after leaving', async () => {
+  await startNow(-19, { to: 7 }); await ok(askNow('rita', { stop: 6, drop: 7 }));
+  await seed(d => updateDoc(doc(d, 'rides/r'), { startsAt: mins(-31) })); await no(accept('rita', 1));
+  await startNow(-19); await no(askNow('rob', { stop: 5, drop: 5 })); await no(askNow('rob', { stop: 4, drop: 5 }));
+});
+test('now: planned rides refuse a drop stop', async () => { await no(askNow('rita', { stop: 0, drop: 3 })); await ok(ask('rita')); });
+test('now: "I need a ride" posts', async () => {
+  const mine = doc(db('rita'), 'wanted/rita');
+  await ok(setDoc(mine, want('rita'))); await ok(setDoc(mine, want('rita', { from: 7, to: 0 })));
+  for (const bad of [{ to: 2 }, { to: 9 }, { rider: 'eve' }, { riderName: 'Eve' }, { createdAt: inHours(5) }, { phone: '9000000002' }]) await no(setDoc(mine, want('rita', bad)));
+  await ok(getDocs(query(collection(db('dan'), 'wanted'), where('createdAt', '>', mins(-30)))));
+  await no(getDocs(collection(db('noprofile'), 'wanted'))); await no(getDocs(collection(env.unauthenticatedContext().firestore(), 'wanted')));
+  await no(setDoc(doc(db('eve'), 'wanted/rita'), want('rita'))); await no(deleteDoc(doc(db('eve'), 'wanted/rita'))); await ok(deleteDoc(mine));
+});
+test('now: a driver offers a seat, the rider accepts', async () => {
+  await startNow(); await no(offer('rita'));
+  await ok(setDoc(doc(db('rita'), 'wanted/rita'), want('rita')));
+  for (const bad of [{ drop: 5 }, { stop: 3 }, { riderName: 'x x' }, { status: 'accepted' }]) await no(offer('rita', bad));
+  await no(offer('rita', {}, db('eve'))); await ok(offer('rita'));
+  await no(getDoc(doc(R(db('rita'), 'rita'), 'private/driver'))); await no(getDoc(R(db('eve'), 'rita')));
+  await no(accept('rita', 1)); await no(updateDoc(doc(db('rita'), 'rides/r'), { taken: 1 }));
+  await no(updateDoc(R(db('rita'), 'rita'), { status: 'accepted', updatedAt: now() }));
+  await ok(take('rita', 1)); await ok(getDoc(doc(R(db('rita'), 'rita'), 'private/driver'))); await ok(say('rita', CHAT));
+  await no(updateDoc(doc(db('rita'), 'rides/r'), { taken: 0 }));
+});
+test('now: offers respect full cars, refusals, old posts and blocks', async () => {
+  await startNow(); for (const u of ['rita', 'rob', 'eve']) await setDoc(doc(db(u), 'wanted/' + u), want(u));
+  await ok(offer('rita')); await ok(offer('rob')); await ok(take('rita', 1)); await no(take('rob', 2)); await no(offer('eve'));
+  await ok(updateDoc(R(db('rob'), 'rob'), { status: 'cancelled', updatedAt: now() })); await no(offer('rob'));
+  await startNow(); await seed(d => setDoc(doc(d, 'wanted/eve'), want('eve', { createdAt: mins(-31) }))); await no(offer('eve'));
+  await setDoc(doc(db('eve'), 'wanted/eve'), want('eve')); await setDoc(doc(db('eve'), 'blocks/eve_dan'), { by: 'eve', who: 'dan', createdAt: now() }); await no(offer('eve'));
+});
+test('now: arrival uses the driver\'s own stops for ratings', async () => {
+  await startNow(); await askNow('rita'); await accept('rita', 1);
+  const give = () => { const d = db('rita'), b = writeBatch(d); b.set(doc(d, 'ratings/r_rita_r'), { request: 'r_rita', by: 'rita', to: 'dan', stars: 5, createdAt: now() }); b.set(doc(d, 'scores/dan'), { sum: 5, count: 1, last: 'r_rita_r' }); return b.commit(); };
+  await no(give()); await seed(d => updateDoc(doc(d, 'rides/r'), { startsAt: mins(-19) })); await ok(give());
 });
