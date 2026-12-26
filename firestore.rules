@@ -1,0 +1,222 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+// users/{uid}                      PRIVATE, owner only
+//   name 2-40, phone 10 digits, upi 0-60, stop 0-6, role driver|rider|both,
+//   adult true, createdAt (immutable)
+// rides/{rideId}                   members can read; no phone or email here
+//   driver uid, driverName, dir out|back, vehicle car|bike, model 1-40, home 0-6,
+//   startsAt, seats 1-4 (bike 1), taken 0..seats, cost 0-70 (bike 0-40),
+//   helmet bool, note 0-120, status open|cancelled, createdAt
+//   Only model, seats, note and helmet can be edited after posting.
+// requests/{rideId_riderUid}       only that rider and that driver can read
+//   rideId, rider, riderName, driver, driverName, stop 0-6, startsAt,
+//   status pending|accepted|declined|cancelled|ridecancelled, createdAt, updatedAt
+// requests/{id}/private/rider      { phone }       driver reads it only once accepted
+// requests/{id}/private/driver     { phone, upi }  rider reads it only once accepted
+// blocks/{byUid_whoUid}            by, who, createdAt; only the blocker can read
+// reports/{id}                     create only; the organiser reads them in the console
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helpers ----------
+    function isAuthenticated() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function uid() { return request.auth.uid; }
+    function isOwner(userId) { return isAuthenticated() && uid() == userId; }
+    function userDoc(id) { return /databases/$(database)/documents/users/$(id); }
+    function rideDoc(id) { return /databases/$(database)/documents/rides/$(id); }
+    function requestDoc(id) { return /databases/$(database)/documents/requests/$(id); }
+    function blockDoc(a, b) { return /databases/$(database)/documents/blocks/$(a + '_' + b); }
+    function isMember() { return isAuthenticated() && exists(userDoc(uid())); }
+    function me() { return get(userDoc(uid())).data; }
+    function next() { return request.resource.data; }
+    function changesOnly(fields) {
+      return next().diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function text(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+    function whole(value, min, max) {
+      return value is int && value >= min && value <= max;
+    }
+
+    // ---------- Validators (used on create and update) ----------
+    function isValidUser(d) {
+      return d.keys().hasOnly(['name', 'phone', 'upi', 'stop', 'role', 'adult', 'createdAt'])
+        && d.keys().hasAll(['name', 'phone', 'upi', 'stop', 'role', 'adult', 'createdAt'])
+        && text(d.name, 2, 40)
+        && text(d.phone, 10, 10) && d.phone.matches('^[6-9][0-9]{9}$')
+        && text(d.upi, 0, 60) && (d.upi == '' || d.upi.matches('^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$'))
+        && whole(d.stop, 0, 6)
+        && d.role in ['driver', 'rider', 'both']
+        && d.adult == true
+        && d.createdAt is timestamp;
+    }
+    function isValidRide(d) {
+      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
+        && d.keys().hasAll(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
+        && text(d.driver, 1, 128) && text(d.driverName, 2, 40)
+        && d.dir in ['out', 'back']
+        && text(d.model, 1, 40) && text(d.note, 0, 120)
+        && whole(d.home, 0, 6)
+        && ((d.vehicle == 'car' && whole(d.seats, 1, 4) && whole(d.cost, 0, 70))
+          || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, 40)))
+        && whole(d.taken, 0, d.seats)
+        && d.helmet is bool
+        && d.status in ['open', 'cancelled']
+        && d.startsAt is timestamp && d.createdAt is timestamp;
+    }
+    function isValidRequest(d) {
+      return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
+        && text(d.rideId, 1, 64) && text(d.rider, 1, 128) && text(d.driver, 1, 128)
+        && text(d.riderName, 2, 40) && text(d.driverName, 2, 40)
+        && whole(d.stop, 0, 6)
+        && d.status in ['pending', 'accepted', 'declined', 'cancelled', 'ridecancelled']
+        && d.startsAt is timestamp && d.createdAt is timestamp
+        && d.updatedAt == request.time;
+    }
+
+    // ---------- Users: private profile ----------
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(next()) && next().createdAt == request.time;
+      allow update: if isOwner(userId) && isValidUser(next()) && next().createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId);
+    }
+
+    // ---------- Rides ----------
+    match /rides/{rideId} {
+      allow read: if isMember();
+
+      allow create: if isMember() && isValidRide(next())
+        && next().driver == uid() && next().driverName == me().name
+        && next().taken == 0 && next().status == 'open'
+        && next().createdAt == request.time
+        && next().startsAt > request.time
+        && next().startsAt < request.time + duration.value(9, 'd');
+
+      allow update: if isMember() && isValidRide(next()) && (
+        (resource.data.driver == uid() && (
+          // Edit details. Time, cost and direction stay fixed for people who already asked.
+          (resource.data.status == 'open' && changesOnly(['model', 'seats', 'note', 'helmet']))
+          || (resource.data.status == 'open' && next().status == 'cancelled' && changesOnly(['status']))
+          // Accepting or removing a rider moves the seat count by one.
+          || (changesOnly(['taken']) && math.abs(next().taken - resource.data.taken) == 1)
+        ))
+        || riderGivesUpSeat(rideId)
+      );
+
+      allow delete: if isAuthenticated() && resource.data.driver == uid() && resource.data.status == 'cancelled';
+    }
+    // A rider may free exactly one seat, and only while cancelling their own accepted request.
+    function riderGivesUpSeat(rideId) {
+      let path = requestDoc(rideId + '_' + uid());
+      return changesOnly(['taken'])
+        && next().taken == resource.data.taken - 1
+        && get(path).data.status == 'accepted'
+        && getAfter(path).data.status == 'cancelled';
+    }
+
+    // ---------- Seat requests ----------
+    match /requests/{requestId} {
+      allow read: if isAuthenticated() && (resource.data.rider == uid() || resource.data.driver == uid());
+
+      allow create: if isMember() && isValidRequest(next())
+        && requestId == next().rideId + '_' + uid()
+        && next().rider == uid() && next().riderName == me().name
+        && next().status == 'pending' && next().createdAt == request.time
+        && canAsk(next());
+
+      allow update: if isMember() && isValidRequest(next()) && (
+        (resource.data.rider == uid() && (
+          // Rider cancels a waiting request.
+          (resource.data.status == 'pending' && next().status == 'cancelled' && changesOnly(['status', 'updatedAt']))
+          // Rider gives up a confirmed seat; the seat count must drop in the same write.
+          || (resource.data.status == 'accepted' && next().status == 'cancelled'
+            && changesOnly(['status', 'updatedAt']) && seatsMove(resource.data.rideId, -1))
+          // Rider asks again after cancelling.
+          || (resource.data.status == 'cancelled' && next().status == 'pending'
+            && changesOnly(['status', 'updatedAt', 'stop']) && canAsk(next()))
+        ))
+        || (resource.data.driver == uid() && changesOnly(['status', 'updatedAt']) && (
+          (resource.data.status == 'pending' && next().status == 'accepted'
+            && get(rideDoc(resource.data.rideId)).data.status == 'open'
+            && resource.data.startsAt > request.time
+            && seatsMove(resource.data.rideId, 1))
+          || (resource.data.status == 'pending' && next().status == 'declined')
+          || (resource.data.status == 'accepted' && next().status == 'declined' && seatsMove(resource.data.rideId, -1))
+          || (resource.data.status in ['pending', 'accepted'] && next().status == 'ridecancelled'
+            && get(rideDoc(resource.data.rideId)).data.status == 'cancelled')
+        ))
+      );
+
+      // Used when someone deletes their account.
+      allow delete: if isAuthenticated() && (
+        (resource.data.rider == uid() && resource.data.status != 'accepted')
+        || (resource.data.driver == uid() && get(rideDoc(resource.data.rideId)).data.status == 'cancelled')
+      );
+
+      function seatsMove(rideId, by) {
+        return getAfter(rideDoc(rideId)).data.taken == get(rideDoc(rideId)).data.taken + by;
+      }
+      function canAsk(d) {
+        let ride = get(rideDoc(d.rideId)).data;
+        return ride.status == 'open' && ride.taken < ride.seats
+          && ride.startsAt > request.time && ride.startsAt == d.startsAt
+          && ride.driver == d.driver && ride.driverName == d.driverName
+          && d.driver != uid() && d.stop >= ride.home
+          && !exists(blockDoc(d.driver, uid())) && !exists(blockDoc(uid(), d.driver));
+      }
+
+      // Phone numbers. Hidden from the other person until accepted, and again
+      // two days after the ride or as soon as the seat is cancelled.
+      match /private/{who} {
+        function before() { return get(requestDoc(requestId)).data; }
+        function after() { return getAfter(requestDoc(requestId)).data; }
+
+        allow read: if isAuthenticated() && who in ['rider', 'driver'] && (
+          before()[who] == uid()
+          || (uid() in [before().rider, before().driver]
+            && before().status == 'accepted'
+            && request.time < before().startsAt + duration.value(2, 'd'))
+        );
+        allow create, update: if isMember() && (
+          (who == 'rider' && after().rider == uid() && next() == { 'phone': me().phone })
+          || (who == 'driver' && after().driver == uid() && after().status == 'accepted'
+            && next() == { 'phone': me().phone, 'upi': me().upi })
+        );
+        allow delete: if isAuthenticated() && uid() in [before().rider, before().driver];
+      }
+    }
+
+    // ---------- Blocks ----------
+    match /blocks/{blockId} {
+      allow read: if isAuthenticated() && resource.data.by == uid();
+      allow create: if isMember()
+        && next().keys().hasOnly(['by', 'who', 'createdAt']) && next().keys().hasAll(['by', 'who', 'createdAt'])
+        && next().by == uid() && text(next().who, 1, 128) && next().who != uid()
+        && blockId == uid() + '_' + next().who
+        && next().createdAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.by == uid();
+    }
+
+    // ---------- Reports ----------
+    match /reports/{reportId} {
+      allow create: if isMember()
+        && next().keys().hasOnly(['by', 'who', 'rideId', 'why', 'createdAt'])
+        && next().keys().hasAll(['by', 'who', 'rideId', 'why', 'createdAt'])
+        && next().by == uid() && text(next().who, 1, 128) && next().who != uid()
+        && text(next().rideId, 1, 64)
+        && next().why in ['unsafe', 'harassment', 'money', 'noshow', 'fake']
+        && next().createdAt == request.time;
+    }
+    // Everything else is denied.
+  }
+}

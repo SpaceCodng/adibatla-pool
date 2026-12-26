@@ -1,0 +1,155 @@
+// Run from the project folder (needs Java 21+):
+//   npx firebase-tools emulators:exec --only firestore --project demo-pool "node --test tests/rules.test.mjs"
+import { readFileSync } from 'node:fs';
+import { after, before, beforeEach, test } from 'node:test';
+import { initializeTestEnvironment, assertFails as no, assertSucceeds as ok } from '@firebase/rules-unit-testing';
+import { collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp as now, setDoc, setLogLevel, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+
+setLogLevel('silent');
+let env;
+const db = (uid, verified = true) => env.authenticatedContext(uid, { email: uid + '@example.com', email_verified: verified }).firestore();
+const inHours = h => Timestamp.fromMillis(Date.now() + h * 3600e3);
+const PHONE = { dan: '9000000001', rita: '9000000002', rob: '9000000003', eve: '9000000004' };
+const user = (uid, x = {}) => ({ name: uid, phone: PHONE[uid], upi: uid + '@upi', stop: 0, role: 'both', adult: true, createdAt: now(), ...x });
+const ride = (x = {}) => ({ driver: 'dan', driverName: 'dan', dir: 'out', vehicle: 'car', model: 'Grey Swift', home: 0, startsAt: START, seats: 2, taken: 0, cost: 60, helmet: false, note: '', status: 'open', createdAt: now(), ...x });
+const req = (uid, x = {}) => ({ rideId: 'r', rider: uid, riderName: uid, driver: 'dan', driverName: 'dan', stop: 0, startsAt: START, status: 'pending', createdAt: now(), updatedAt: now(), ...x });
+let START;
+const seed = fn => env.withSecurityRulesDisabled(c => fn(c.firestore()));
+const R = (d, uid) => doc(d, 'requests/r_' + uid);
+function ask(uid, x, d = db(uid)) { const b = writeBatch(d); b.set(R(d, uid), req(uid, x)); b.set(doc(R(d, uid), 'private/rider'), { phone: PHONE[uid] }); return b.commit(); }
+function accept(uid, taken, d = db('dan')) { const b = writeBatch(d); b.update(R(d, uid), { status: 'accepted', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken }); b.set(doc(R(d, uid), 'private/driver'), { phone: PHONE.dan, upi: 'dan@upi' }); return b.commit(); }
+
+before(async () => { env = await initializeTestEnvironment({ projectId: 'demo-pool', firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') } }); });
+after(() => env.cleanup());
+beforeEach(async () => {
+  START = inHours(24);
+  await env.clearFirestore();
+  await seed(async d => { for (const u of Object.keys(PHONE)) await setDoc(doc(d, 'users', u), user(u)); await setDoc(doc(d, 'rides/r'), ride()); });
+});
+
+test('strangers and unverified emails see nothing', async () => {
+  await no(getDocs(collection(env.unauthenticatedContext().firestore(), 'rides')));
+  await no(getDoc(doc(db('rita', false), 'rides/r')));
+  await no(getDoc(doc(db('noprofile'), 'rides/r')));
+});
+test('profiles are private and validated', async () => {
+  await ok(getDoc(doc(db('rita'), 'users/rita')));
+  await no(getDoc(doc(db('eve'), 'users/rita')));
+  await no(getDocs(collection(db('eve'), 'users')));
+  await no(setDoc(doc(db('eve'), 'users/other'), user('eve')));
+  const mine = doc(db('rita'), 'users/rita');
+  await ok(updateDoc(mine, { name: 'Rita K' }));
+  for (const bad of [{ phone: '123' }, { phone: 9000000002 }, { name: 'x'.repeat(5000) }, { admin: true }, { stop: 99 }, { adult: false }, { createdAt: inHours(-5) }, { upi: 'a'.repeat(90) }]) await no(updateDoc(mine, bad));
+});
+test('the app\'s own ride queries work', async () => {
+  const d = db('rita');
+  await ok(getDocs(query(collection(d, 'rides'), where('status', '==', 'open'), where('startsAt', '>', Timestamp.now()), orderBy('startsAt'))));
+  await ok(getDocs(query(collection(d, 'requests'), where('rider', '==', 'rita'))));
+  await ok(getDocs(query(collection(db('dan'), 'requests'), where('driver', '==', 'dan'))));
+  await no(getDocs(collection(d, 'requests')));
+});
+test('posting rides', async () => {
+  const d = db('dan');
+  await ok(setDoc(doc(d, 'rides/new'), ride()));
+  await ok(setDoc(doc(d, 'rides/bike'), ride({ vehicle: 'bike', seats: 1, cost: 40 })));
+  for (const bad of [{ driver: 'rita' }, { driverName: 'Someone else' }, { cost: 71 }, { cost: -1 }, { cost: '60' }, { vehicle: 'bike', seats: 2, cost: 30 }, { vehicle: 'bike', seats: 1, cost: 41 }, { seats: 9 }, { taken: 1 }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 30) }, { note: 'x'.repeat(121) }, { createdAt: inHours(-9) }, { extra: 1 }, { status: 'cancelled' }]) await no(setDoc(doc(d, 'rides/bad'), ride(bad)));
+});
+test('only the driver edits, and only safe fields', async () => {
+  const r = doc(db('dan'), 'rides/r');
+  await ok(updateDoc(r, { model: 'Red i20', seats: 3, note: 'hi' }));
+  for (const bad of [{ cost: 10 }, { startsAt: inHours(30) }, { driver: 'eve' }, { model: 'x'.repeat(999) }, { dir: 'back' }]) await no(updateDoc(r, bad));
+  await no(updateDoc(doc(db('eve'), 'rides/r'), { note: 'hacked' }));
+  await no(updateDoc(doc(db('eve'), 'rides/r'), { status: 'cancelled' }));
+  await no(deleteDoc(doc(db('eve'), 'rides/r')));
+  await no(deleteDoc(r));
+  await ok(updateDoc(r, { status: 'cancelled' }));
+  await no(updateDoc(r, { status: 'open' }));
+  await ok(deleteDoc(r));
+});
+test('asking for a seat', async () => {
+  for (const bad of [{ rider: 'rob' }, { riderName: 'Other' }, { status: 'accepted' }, { driver: 'eve' }, { startsAt: inHours(40) }, { extra: 1 }, { stop: 9 }]) await no(ask('rita', bad));
+  await no(ask('dan'));
+  const d = db('rita'), b = writeBatch(d);
+  b.set(R(d, 'rita'), req('rita')); b.set(doc(R(d, 'rita'), 'private/rider'), { phone: '9999999999' });
+  await no(b.commit());
+  await ok(ask('rita'));
+  await no(updateDoc(R(d, 'rita'), { status: 'accepted', updatedAt: now() }));
+  await no(getDoc(R(db('eve'), 'rita')));
+});
+test('phone numbers stay hidden until accepted', async () => {
+  await ask('rita');
+  const riderPhone = u => getDoc(doc(R(db(u), 'rita'), 'private/rider')), driverPhone = u => getDoc(doc(R(db(u), 'rita'), 'private/driver'));
+  await no(riderPhone('dan')); await no(driverPhone('rita'));
+  const dan = db('dan');
+  await no(setDoc(doc(R(dan, 'rita'), 'private/driver'), { phone: PHONE.dan, upi: 'dan@upi' }));
+  await ok(accept('rita', 1));
+  await ok(riderPhone('dan')); await ok(driverPhone('rita'));
+  await no(riderPhone('eve')); await no(driverPhone('eve')); await no(driverPhone('rob'));
+  const d = db('rita'), b = writeBatch(d);
+  b.update(R(d, 'rita'), { status: 'cancelled', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken: 0 });
+  await ok(b.commit());
+  await no(riderPhone('dan')); await no(driverPhone('rita'));
+});
+test('phone numbers are hidden again two days after the ride', async () => {
+  await seed(async d => { await setDoc(R(d, 'rita'), req('rita', { status: 'accepted', startsAt: inHours(-49) })); await setDoc(doc(R(d, 'rita'), 'private/driver'), { phone: PHONE.dan, upi: '' }); });
+  await no(getDoc(doc(R(db('rita'), 'rita'), 'private/driver')));
+});
+test('seats cannot be overbooked or tampered with', async () => {
+  await ask('rita'); await ask('rob'); await ask('eve');
+  await no(updateDoc(R(db('dan'), 'rita'), { status: 'accepted', updatedAt: now() }));
+  await no(accept('rita', 2));
+  await no(accept('rita', 1, db('eve')));
+  await ok(accept('rita', 1)); await ok(accept('rob', 2)); await no(accept('eve', 3));
+  await no(updateDoc(doc(db('dan'), 'rides/r'), { seats: 1 }));
+  for (const u of ['eve', 'rita']) await no(updateDoc(doc(db(u), 'rides/r'), { taken: 1 }));
+  await no(updateDoc(R(db('rita'), 'rita'), { status: 'cancelled', updatedAt: now() }));
+});
+test('no asking when full, cancelled, already left, or before the driver\'s first stop', async () => {
+  for (const x of [{ taken: 2 }, { status: 'cancelled' }, { startsAt: inHours(-1) }, { home: 3 }]) {
+    await seed(d => setDoc(doc(d, 'rides/r'), ride(x)));
+    await no(ask('rita', x.startsAt ? { startsAt: x.startsAt } : {}));
+  }
+});
+test('declined riders cannot reopen; cancelled riders can ask again', async () => {
+  await ask('rita');
+  const d = db('rita');
+  await ok(updateDoc(R(d, 'rita'), { status: 'cancelled', updatedAt: now() }));
+  await ok(updateDoc(R(d, 'rita'), { status: 'pending', stop: 2, updatedAt: now() }));
+  await ok(updateDoc(R(db('dan'), 'rita'), { status: 'declined', updatedAt: now() }));
+  await no(updateDoc(R(d, 'rita'), { status: 'pending', updatedAt: now() }));
+  await no(updateDoc(R(db('dan'), 'rita'), { riderName: 'x', updatedAt: now() }));
+});
+test('cancelling a ride closes its requests', async () => {
+  await ask('rita');
+  const d = db('dan');
+  await no(updateDoc(R(d, 'rita'), { status: 'ridecancelled', updatedAt: now() }));
+  await updateDoc(doc(d, 'rides/r'), { status: 'cancelled' });
+  await ok(updateDoc(R(d, 'rita'), { status: 'ridecancelled', updatedAt: now() }));
+});
+test('blocks stop requests both ways and stay private', async () => {
+  const block = (by, who) => setDoc(doc(db(by), `blocks/${by}_${who}`), { by, who, createdAt: now() });
+  await ok(block('dan', 'rita')); await no(ask('rita'));
+  await no(getDoc(doc(db('rita'), 'blocks/dan_rita')));
+  await no(deleteDoc(doc(db('rita'), 'blocks/dan_rita')));
+  await ok(block('rob', 'dan')); await no(ask('rob'));
+  await no(setDoc(doc(db('eve'), 'blocks/dan_rob'), { by: 'dan', who: 'rob', createdAt: now() }));
+  await ok(getDocs(query(collection(db('dan'), 'blocks'), where('by', '==', 'dan'))));
+});
+test('reports can be sent but never read', async () => {
+  const send = (x = {}) => setDoc(doc(collection(db('rita'), 'reports')), { by: 'rita', who: 'dan', rideId: 'r', why: 'unsafe', createdAt: now(), ...x });
+  await ok(send()); await no(send({ by: 'eve' })); await no(send({ why: 'x'.repeat(900) }));
+  await no(getDocs(collection(db('rita'), 'reports')));
+});
+test('deleting an account can remove everything it owns', async () => {
+  await ask('rita'); await accept('rita', 1); await ask('rob');
+  const d = db('rita');
+  await no(deleteDoc(R(d, 'rita')));
+  let b = writeBatch(d); b.update(R(d, 'rita'), { status: 'cancelled', updatedAt: now() }); b.update(doc(d, 'rides/r'), { taken: 0 }); await b.commit();
+  b = writeBatch(d); b.delete(doc(R(d, 'rita'), 'private/rider')); b.delete(doc(R(d, 'rita'), 'private/driver')); b.delete(R(d, 'rita')); await ok(b.commit());
+  await ok(deleteDoc(doc(d, 'users/rita')));
+  const dan = db('dan');
+  await no(deleteDoc(R(dan, 'rob')));
+  await updateDoc(doc(dan, 'rides/r'), { status: 'cancelled' });
+  b = writeBatch(dan); b.delete(doc(R(dan, 'rob'), 'private/rider')); b.delete(doc(R(dan, 'rob'), 'private/driver')); b.delete(R(dan, 'rob')); await ok(b.commit());
+  await ok(deleteDoc(doc(dan, 'rides/r'))); await ok(deleteDoc(doc(dan, 'users/dan')));
+});

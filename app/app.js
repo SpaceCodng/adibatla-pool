@@ -1,0 +1,478 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import * as A from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import * as D from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+
+// On this laptop the app only ever talks to Firebase's local test tools, never the real project.
+// This config is public by design; firestore.rules is what protects the data.
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+const app = initializeApp(LOCAL ? { projectId: 'demo-pool', apiKey: 'demo' } : {
+  projectId: 'adibatla-pool',
+  appId: '1:690805246073:web:edc2c670e335b9c395aca8',
+  apiKey: 'AIzaSyBrgG0bzGD-27wDHIpv3DQ4ejM_BXleGqQ',
+  authDomain: 'adibatla-pool.firebaseapp.com',
+  messagingSenderId: '690805246073',
+});
+const auth = A.getAuth(app), db = D.getFirestore(app);
+if (LOCAL) {
+  A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  D.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+/* ---------- small helpers ---------- */
+// STOPS and MAX_COST come from ../data.js. MAX_COST is also enforced in firestore.rules.
+const LAST = STOPS.length - 1;
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const now = D.serverTimestamp;
+const IST = 'Asia/Kolkata', HOUR = 3600e3;
+const dayKey = d => d.toLocaleDateString('en-CA', { timeZone: IST });
+const fmtDay = (d, o = { weekday: 'short', day: 'numeric', month: 'short' }) => d.toLocaleDateString('en-IN', { timeZone: IST, ...o });
+const fmtTime = d => d.toLocaleTimeString('en-IN', { timeZone: IST, hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
+const week = () => Array.from({ length: 7 }, (_, i) => new Date(Date.now() + i * 24 * HOUR));
+const start = r => r.startsAt.toDate();
+const at = (r, stop) => new Date(start(r).getTime() + 6e4 * (r.dir === 'out' ? STOPS[stop].min - STOPS[r.home].min : STOPS[LAST].min - STOPS[stop].min));
+const gone = r => start(r) <= new Date();
+const ends = dir => dir === 'out' ? ['LB Nagar', 'Adibatla'] : ['Adibatla', 'LB Nagar'];
+const kind = r => r.vehicle === 'car' ? 'Car' : 'Bike';
+const col = name => D.collection(db, name), ref = (...p) => D.doc(db, ...p);
+const live = q => q.status === 'pending' || q.status === 'accepted';
+
+/* ---------- live data ---------- */
+let user = null, profile, rides = [], myRides = [], asked = [], incoming = [], blocks = [];
+const oldRides = new Map(), contacts = new Map();
+let stops = [];
+const F = { dir: new Date().getHours() < 12 ? 'out' : 'back', stop: 0, vehicle: 'all', date: null };
+const rideBy = id => rides.find(r => r.id === id) || myRides.find(r => r.id === id) || oldRides.get(id);
+const isBlocked = who => blocks.some(b => b.who === who);
+
+function stopListening() {
+  stops.forEach(f => f()); stops = [];
+  profile = undefined; rides = []; myRides = []; asked = []; incoming = []; blocks = []; F.date = null;
+  oldRides.clear(); contacts.clear();
+}
+function listen(q, set) {
+  stops.push(D.onSnapshot(q, s => { set(s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))); refresh(); },
+    e => { console.error(e); toast('Could not load the latest rides. Refresh the page.'); }));
+}
+async function loadProfile() {
+  const snap = await D.getDoc(ref('users', user.uid));
+  profile = snap.exists() ? snap.data() : null;
+  if (!profile) return;
+  F.stop = profile.stop;
+  const mine = field => [D.where(field, '==', user.uid)];
+  listen(D.query(col('rides'), D.where('status', '==', 'open'), D.where('startsAt', '>', D.Timestamp.now()), D.orderBy('startsAt'), D.limit(200)), x => rides = x);
+  listen(D.query(col('rides'), ...mine('driver')), x => myRides = x);
+  listen(D.query(col('requests'), ...mine('rider')), x => { asked = x; needRides(x); needContacts(x, 'driver'); });
+  listen(D.query(col('requests'), ...mine('driver')), x => { incoming = x; needContacts(x, 'rider'); });
+  listen(D.query(col('blocks'), ...mine('by')), x => blocks = x);
+}
+async function needRides(reqs) {
+  await Promise.all(reqs.filter(q => !oldRides.has(q.rideId)).map(async q => {
+    const s = await D.getDoc(ref('rides', q.rideId)).catch(() => null);
+    if (s) oldRides.set(q.rideId, s.exists() ? { id: s.id, ...s.data() } : null);
+  }));
+  refresh();
+}
+// The database only hands these over once a request is accepted.
+async function needContacts(reqs, who) {
+  reqs.filter(q => q.status !== 'accepted').forEach(q => contacts.delete(q.id));
+  await Promise.all(reqs.filter(q => q.status === 'accepted' && !contacts.has(q.id) && start(q) > Date.now() - 47 * HOUR).map(async q => {
+    const s = await D.getDoc(ref('requests', q.id, 'private', who)).catch(() => null);
+    if (s?.exists()) contacts.set(q.id, s.data());
+  }));
+  refresh();
+}
+
+/* ---------- signed-out and setup pages ---------- */
+const field = (id, label, type, attrs = '', hint = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" ${attrs}>${hint ? `<p class="soft">${hint}</p>` : ''}</div>`;
+const error = '<p class="error" role="alert"></p>';
+let joining = false;
+const signInPage = () => `
+  <div class="sign"><div><h1><span class="from">Share your daily ride</span><span class="to fit">LB Nagar – Adibatla</span></h1></div></div>
+  <div class="panel">
+    <h2>${joining ? 'Create your account' : 'Sign in'}</h2>
+    <button type="button" class="btn plain wide" data-act="google">Continue with Google</button>
+    <p class="or">or use email</p>
+    <form data-form="${joining ? 'join' : 'signin'}" novalidate>
+      ${field('email', 'Email', 'email', 'autocomplete="email" required')}
+      ${field('password', 'Password', 'password', `autocomplete="${joining ? 'new' : 'current'}-password" required`, joining ? 'At least 8 characters.' : '')}
+      ${error}<button class="btn wide">${joining ? 'Create account' : 'Sign in'}</button>
+    </form>
+    <button type="button" class="linkish" data-act="mode">${joining ? 'I already have an account' : 'New here? Create an account'}</button>
+    ${joining ? '' : '<button type="button" class="linkish" data-act="forgot">I forgot my password</button>'}
+  </div>`;
+const verifyPage = () => `<h1>Check your email</h1><div class="panel">
+  <p>We sent a link to <strong>${esc(user.email)}</strong>. Open it, then come back here. Check your spam folder too.</p>
+  <div class="actions"><button type="button" class="btn" data-act="verified">I opened the link</button>
+  <button type="button" class="btn plain" data-act="resend">Send it again</button></div>
+  <button type="button" class="linkish" data-act="signout">Use a different account</button></div>`;
+
+const stopOptions = sel => STOPS.slice(0, LAST).map((s, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${s.name}</option>`).join('');
+function profileForm(p, isNew) {
+  const v = x => `value="${esc(x)}"`;
+  return `<form class="panel" data-form="profile" novalidate>
+    ${field('name', 'Name', 'text', `maxlength="40" autocomplete="name" ${v(p.name || user.displayName || '')}`, 'Other members see this.')}
+    ${field('phone', 'Mobile number', 'tel', `inputmode="numeric" maxlength="14" autocomplete="tel-national" ${v(p.phone || '')}`, 'Hidden until a driver accepts a seat request. Then only that driver and rider see each other\'s number.')}
+    ${field('upi', 'UPI ID (optional)', 'text', `maxlength="60" autocapitalize="none" spellcheck="false" ${v(p.upi || '')}`, 'Riders you accept see this so they can share the cost.')}
+    <div class="field"><label for="stop">Your usual stop</label><select id="stop" name="stop">${stopOptions(p.stop ?? 0)}</select></div>
+    <fieldset><legend>I am a</legend><div class="choice">${radio('role', 'rider', 'Rider', (p.role || 'rider') === 'rider')}${radio('role', 'driver', 'Driver', p.role === 'driver')}${radio('role', 'both', 'Both', p.role === 'both')}</div></fieldset>
+    ${isNew ? '<label class="check"><input type="checkbox" name="adult"> <span>I am 18 or older, and I have read the <a href="#/privacy">privacy and safety page</a>.</span></label>' : '<p class="soft">Changes apply to rides and requests you make from now on.</p>'}
+    ${error}<button class="btn wide">${isNew ? 'Finish' : 'Save changes'}</button></form>`;
+}
+const radio = (name, val, label, on, type = 'radio') => `<label><input type="${type}" name="${name}" value="${val}" ${on ? 'checked' : ''}><span>${label}</span></label>`;
+
+/* ---------- main pages ---------- */
+const chip = (act, val, on, label) => `<button type="button" class="chip" id="c-${act}-${val}" data-act="${act}" data-val="${val}" aria-pressed="${on}">${label}</button>`;
+function statusTag(status) {
+  const t = { pending: ['wait', 'Waiting'], accepted: ['yes', 'Accepted'], declined: ['no', 'Declined'], cancelled: ['no', 'Cancelled'], ridecancelled: ['no', 'Ride cancelled'] }[status];
+  return `<span class="tag ${t[0]}">${t[1]}</span>`;
+}
+// A request counts as cancelled as soon as its ride is.
+const statusOf = q => { const r = rideBy(q.rideId); return live(q) && (r === null || r?.status === 'cancelled') ? 'ridecancelled' : q.status; };
+
+function findPage() {
+  const days = week(), keys = days.map(dayKey);
+  const pool = rides.filter(r => r.dir === F.dir && !gone(r) && !isBlocked(r.driver) && r.home <= F.stop && (F.vehicle === 'all' || r.vehicle === F.vehicle));
+  // Until someone picks a day, show the first day that has rides.
+  const day = keys.includes(F.date) ? F.date : keys.find(k => pool.some(r => dayKey(start(r)) === k)) || keys[0];
+  const list = pool.filter(r => dayKey(start(r)) === day).sort((a, b) => at(a, F.stop) - at(b, F.stop));
+  const [from, to] = ends(F.dir), out = F.dir === 'out', date = days[keys.indexOf(day)];
+  return `<div class="sign"><div>
+    <div class="sign-row"><h1><span class="from">${from} to</span><span class="to">${to}</span></h1><button type="button" class="swap" id="swap" data-act="swap">Swap</button></div>
+    <div class="stop-pick"><label for="fstop">${out ? 'Pick me up at' : 'Drop me at'}</label><select id="fstop">${stopOptions(F.stop)}</select></div></div></div>
+  <div class="days week" role="group" aria-label="Day">${days.map((d, i) => chip('date', keys[i], keys[i] === day, `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`)).join('')}</div>
+  <div class="filters" role="group" aria-label="Vehicle">${chip('vehicle', 'all', F.vehicle === 'all', 'All')}${chip('vehicle', 'car', F.vehicle === 'car', 'Car')}${chip('vehicle', 'bike', F.vehicle === 'bike', 'Bike')}</div>
+  <h2>${list.length} ${list.length === 1 ? 'ride' : 'rides'} on ${fmtDay(date)}</h2>
+  ${list.length ? `<ul class="board">${list.map(r => {
+    const q = asked.find(x => x.rideId === r.id && live(x)), left = r.seats - r.taken, [t, half] = fmtTime(at(r, F.stop)).split(/\s/);
+    const state = r.driver === user.uid ? '<span class="tag">Your ride</span>' : q ? statusTag(q.status) : left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : '<span class="tag no">Full</span>';
+    return `<li><a class="ride" href="#/ride/${r.id}"><span class="time">${t}<small>${half} ${out ? 'pickup' : 'drop'}</small></span>
+      <span><strong>${esc(r.driverName)}</strong><br><span class="soft">${kind(r)}, ${esc(r.model)}</span></span>
+      <span class="right"><span class="cost">₹${r.cost}</span><br><span class="soft">${state}</span></span></a></li>`;
+  }).join('')}</ul>` : '<div class="empty"><p>No rides for this day and stop yet. Try another day or stop.</p><a class="btn plain" href="#/post">Offer a ride</a></div>'}`;
+}
+
+function ridePage(id) {
+  const r = rideBy(id), back = '<a class="back" href="#/find">Back to rides</a>';
+  if (!r || isBlocked(r.driver)) return `${back}<div class="empty"><h1>Ride not available</h1><p>It may have been cancelled or already left.</p></div>`;
+  const q = asked.find(x => x.rideId === id), mine = r.driver === user.uid, left = r.seats - r.taken, out = r.dir === 'out';
+  const stop = q && live(q) ? q.stop : Math.max(r.home, F.stop), [from, to] = ends(r.dir), name = esc(r.driverName);
+  let box;
+  if (mine) box = `<p>This is your ride.</p><div class="actions"><a class="btn" href="#/trips">See requests</a>${r.status === 'open' && !gone(r) ? `<a class="btn plain" href="#/edit/${id}">Edit</a>` : ''}</div>`;
+  else if (r.status === 'cancelled') box = `<p>${name} cancelled this ride.</p>`;
+  else if (q && q.status !== 'cancelled') box = `<div class="sign-row"><p>Your request</p>${statusTag(statusOf(q))}</div><a class="btn plain" href="#/trips">Open My trips</a>`;
+  else if (gone(r)) box = '<p>This ride has already left.</p>';
+  else if (left < 1) box = '<p>This ride is full.</p>';
+  else box = `<p><strong>₹${r.cost}</strong> cost share, paid straight to ${name}. You see each other's phone number only after ${name} accepts.</p>
+    <div class="field"><label for="rstop">${out ? 'Pick me up at' : 'Drop me at'}</label><select id="rstop">${STOPS.slice(0, LAST).map((s, i) => i < r.home ? '' : `<option value="${i}" ${i === stop ? 'selected' : ''}>${s.name}, ${fmtTime(at(r, i))}</option>`).join('')}</select></div>
+    <button type="button" class="btn wide" data-act="request" data-id="${id}">Request a seat</button>`;
+  let idx = STOPS.map((_, i) => i).slice(r.home); if (!out) idx.reverse();
+  return `${back}<h1>${from} to ${to}</h1><p>${fmtDay(start(r), { weekday: 'long', day: 'numeric', month: 'long' })}, with ${name}</p>
+  <div class="panel">${box}</div>
+  <div class="panel"><dl><dt>${kind(r)}</dt><dd>${esc(r.model)}</dd><dt>Seats</dt><dd>${left} of ${r.seats} left</dd>
+    ${r.vehicle === 'bike' ? `<dt>Helmet</dt><dd>${r.helmet ? 'Spare helmet provided' : 'Bring your own'}</dd>` : ''}
+    ${r.note ? `<dt>Note</dt><dd>${esc(r.note)}</dd>` : ''}</dl></div>
+  <div class="panel"><h2>Stops and approximate times</h2><ol class="route">${idx.map(i => `<li class="${i === stop && !mine ? 'mine' : ''}"><span>${STOPS[i].name}</span><span>${fmtTime(at(r, i))}</span></li>`).join('')}</ol></div>
+  ${mine ? '' : safety(r.driver, r.driverName, id)}`;
+}
+
+const WHY = { unsafe: 'Unsafe driving or riding', harassment: 'Harassment or rude behaviour', money: 'Asked for extra money', noshow: 'Did not turn up', fake: 'Fake profile' };
+const safety = (who, name, rideId) => `<details class="panel"><summary>Report or block ${esc(name)}</summary>
+  <form data-form="report" data-who="${esc(who)}" data-ride="${rideId}"><div class="field"><label for="why-${rideId}-${esc(who)}">What happened?</label>
+  <select id="why-${rideId}-${esc(who)}" name="why">${Object.entries(WHY).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+  <p class="soft">In an emergency, call 112. Reports go to the organiser and are not watched live.</p>
+  <div class="actions"><button class="btn danger">Report and block</button><button type="button" class="btn plain" data-act="block" data-who="${esc(who)}">Block only</button></div></form></details>`;
+function contactBox(q) {
+  const c = contacts.get(q.id);
+  if (!c) return start(q) < Date.now() - 47 * HOUR ? '' : '<p class="soft">Loading phone number…</p>';
+  return `<dl><dt>Phone</dt><dd><a href="tel:+91${esc(c.phone)}">${esc(c.phone)}</a></dd>${c.upi ? `<dt>UPI ID</dt><dd>${esc(c.upi)}</dd>` : ''}</dl>`;
+}
+function askedPanel(q) {
+  const r = rideBy(q.rideId), s = statusOf(q), name = esc(q.driverName), soon = !gone(q);
+  let body = '';
+  if (s === 'pending') body = soon ? `<p>${name} hasn't answered yet.</p><button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Cancel request</button>` : `<p>${name} didn't answer before the ride left.</p>`;
+  if (s === 'accepted') body = contactBox(q) + (soon ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Give up my seat</button>` : '');
+  return `<div class="panel"><div class="sign-row"><h3>${r ? `<a href="#/ride/${q.rideId}">To ${ends(r.dir)[1]} with ${name}</a>` : `Ride with ${name}`}</h3>${statusTag(s)}</div>
+    <p>${r ? `${fmtDay(start(q))}, ${fmtTime(at(r, q.stop))} at ${STOPS[q.stop].name}, ₹${r.cost}` : fmtDay(start(q))}</p>${body}</div>`;
+}
+function riderPanel(q, r) {
+  const full = r.taken >= r.seats;
+  const body = q.status === 'pending' ? `<div class="actions">${full ? '<p>No seats left.</p>' : `<button type="button" class="btn" data-act="accept" data-id="${q.id}">Accept</button>`}<button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Decline</button></div>`
+    : contactBox(q) + (gone(r) ? '' : `<button type="button" class="btn danger" data-act="decline" data-id="${q.id}">Remove from ride</button>`);
+  return `<div class="panel"><div class="sign-row"><h3>${esc(q.riderName)}</h3>${statusTag(q.status)}</div><p>${fmtTime(at(r, q.stop))} at ${STOPS[q.stop].name}</p>${body}</div>${safety(q.rider, q.riderName, q.rideId)}`;
+}
+function tripsPage() {
+  const soonFirst = (a, b) => gone(a) - gone(b) || (gone(a) ? start(b) - start(a) : start(a) - start(b));
+  const recent = x => start(x) > Date.now() - 14 * 24 * HOUR;
+  const mine = myRides.filter(r => r.status === 'open' && recent(r)).sort(soonFirst), my = asked.filter(recent).sort(soonFirst);
+  return `<h1>My trips</h1>
+  <section><h2>Seats you asked for</h2>${my.length ? my.map(askedPanel).join('') : '<div class="empty"><p>You haven\'t asked for a seat yet.</p><a class="btn" href="#/find">Find a ride</a></div>'}</section>
+  <section><h2>Rides you offer</h2>${mine.length ? mine.map(r => {
+    const reqs = incoming.filter(q => q.rideId === r.id && (q.status === 'accepted' || (q.status === 'pending' && !gone(r))));
+    return `<section><h3><a href="#/ride/${r.id}">${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}</a></h3><p class="soft">${kind(r)}, ${r.taken} of ${r.seats} seats taken, ₹${r.cost}</p>
+      ${reqs.map(q => riderPanel(q, r)).join('') || `<p>${gone(r) ? 'Nobody joined.' : 'No requests yet.'}</p>`}
+      ${gone(r) ? '' : `<div class="actions"><a class="btn plain" href="#/edit/${r.id}">Edit</a><button type="button" class="btn danger" data-act="cancelRide" data-id="${r.id}">Cancel ride</button></div>`}</section>`;
+  }).join('') : '<div class="empty"><p>You aren\'t offering any rides.</p><a class="btn plain" href="#/post">Offer a ride</a></div>'}</section>`;
+}
+function postPage() {
+  return `<h1>Offer a ride</h1><p class="soft">Share a seat on a trip you are already making.</p>
+  <form class="panel" data-form="post" novalidate>
+    <fieldset><legend>Going to</legend><div class="choice">${radio('dir', 'out', 'Adibatla', true)}${radio('dir', 'back', 'LB Nagar')}</div></fieldset>
+    <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', true)}${radio('vehicle', 'bike', 'Bike')}</div></fieldset>
+    ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
+    <div class="two"><div class="field"><label for="p-home" id="l-home">You start at</label><select id="p-home" name="home">${stopOptions(profile.stop)}</select></div>${field('time', 'You leave at', 'time', 'value="08:30"')}</div>
+    <fieldset><legend>Days</legend><div class="choice week">${week().map(d => radio('days', dayKey(d), `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`, false, 'checkbox')).join('')}</div></fieldset>
+    <div class="two"><div class="field" id="f-seats"><label for="seats">Free seats</label><select id="seats" name="seats"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div>${field('cost', 'Cost per seat (₹)', 'number', 'inputmode="numeric" min="0" step="1" value="50"')}</div>
+    <p class="soft" id="h-cost"></p>
+    <label class="check" id="f-helmet"><input type="checkbox" name="helmet"> <span>I carry a spare helmet</span></label>
+    ${field('note', 'Note (optional)', 'text', 'maxlength="120" placeholder="Where to meet"', 'All members can read this, so leave out your phone number.')}
+    ${error}<button class="btn wide">Offer this ride</button></form>`;
+}
+function editPage(id) {
+  const r = myRides.find(x => x.id === id);
+  if (!r || r.status !== 'open' || gone(r)) return '<a class="back" href="#/trips">Back to My trips</a><div class="empty"><h1>This ride can\'t be edited</h1></div>';
+  return `<a class="back" href="#/trips">Back to My trips</a><h1>Edit ride</h1><p>${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}, ₹${r.cost}</p>
+  <form class="panel" data-form="edit" data-id="${id}" novalidate>${field('model', 'Colour and model', 'text', `maxlength="40" value="${esc(r.model)}"`)}
+    ${r.vehicle === 'car' ? `<div class="field"><label for="seats">Total seats offered</label><select id="seats" name="seats">${[1, 2, 3, 4].filter(n => n >= r.taken).map(n => `<option ${n === r.seats ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`
+      : `<label class="check"><input type="checkbox" name="helmet" ${r.helmet ? 'checked' : ''}> <span>I carry a spare helmet</span></label>`}
+    ${field('note', 'Note (optional)', 'text', `maxlength="120" value="${esc(r.note)}"`)}
+    <p class="soft">To change the time, stop or cost, cancel this ride and offer a new one. That way riders never get a different deal from the one they asked for.</p>
+    ${error}<button class="btn wide">Save changes</button></form>`;
+}
+const usesPassword = () => user.providerData.some(p => p.providerId === 'password');
+const accountPage = () => `<h1>Account</h1><p class="soft">${esc(user.email)}</p>${profileForm(profile, false)}
+  ${blocks.length ? `<section><h2>People you blocked</h2>${blocks.map(b => `<div class="panel sign-row"><span>${esc([...asked, ...incoming].flatMap(q => [[q.driver, q.driverName], [q.rider, q.riderName]]).find(x => x[0] === b.who)?.[1] || 'Member')}</span><button type="button" class="btn plain" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join('')}</section>` : ''}
+  <section><button type="button" class="btn plain" data-act="signout">Sign out</button></section>
+  <details class="panel"><summary>Delete my account</summary><form data-form="delete" novalidate>
+    <p>This cancels your upcoming rides and seats, then deletes your profile, rides and requests. It can't be undone.</p>
+    ${usesPassword() ? field('delpass', 'Your password', 'password', 'autocomplete="current-password"') : '<p>Google will ask you to confirm it\'s you.</p>'}
+    ${error}<button class="btn danger">Delete my account</button></form></details>`;
+const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? 'find' : ''}">Back</a><h1>Privacy and safety</h1>
+  <p>This is a small trial for people who already travel between LB Nagar and Adibatla. It is not a taxi service and is not connected to any employer.</p>
+  <h2>What we store</h2><ul><li>Your email, name, mobile number, optional UPI ID and usual stop</li><li>Rides you offer and seats you ask for</li><li>People you block, and reports you send</li></ul>
+  <h2>Who can see it</h2><ul><li><strong>All signed-in members:</strong> your name and the details of rides you offer.</li><li><strong>One driver and one rider:</strong> each other's mobile number, and the driver's UPI ID, only after the driver accepts. The app hides them again two days after the ride, or if the seat is cancelled. Someone may still have saved your number.</li><li><strong>The organiser:</strong> can see stored data to run the trial and look into reports.</li></ul>
+  <p>Data is stored with Google Firebase, with the database in Mumbai. We don't sell it or use it for ads.</p>
+  <h2>Deleting your data</h2><p>Open Account, then Delete my account. This removes your login, profile, rides, requests and block list. Reports are kept so the organiser can act on them.</p>
+  <h2>Stay safe</h2><ul><li>We check email addresses, not identity, driving licences or insurance. Check these yourself.</li><li>Match the vehicle and the person before you get in, and tell someone your trip.</li><li>Always wear a helmet on a bike and a seat belt in a car.</li><li>Pay only your share of the cost, and never share an OTP or UPI PIN.</li><li>In an emergency, call 112.</li></ul>
+  <h2>Questions</h2><p>Contact the organiser who invited you.</p></div>`;
+
+/* ---------- drawing ---------- */
+const PAGES = { find: findPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, account: accountPage };
+let ready = false, drawn = '';
+function render(moved) {
+  const [name, ...args] = location.hash.replace(/^#\//, '').split('/').filter(Boolean);
+  const signedUp = user && user.emailVerified && profile;
+  const page = PAGES[name] ? name : 'find', keep = document.activeElement?.id;
+  let html;
+  if (name === 'privacy') html = privacyPage();
+  else if (!ready) html = '<p class="soft">Loading…</p>';
+  else if (!user) html = signInPage();
+  else if (!user.emailVerified) html = verifyPage();
+  else if (profile === undefined) html = '<p class="soft">Loading…</p>';
+  else if (!profile) html = `<h1>Set up your profile</h1>${profileForm({}, true)}<button type="button" class="linkish" data-act="signout">Sign out</button>`;
+  else html = PAGES[page](...args);
+  $('#app').innerHTML = html; drawn = signedUp && name !== 'privacy' ? page : '';
+  $('.tabs').hidden = !signedUp;
+  const tab = { ride: 'find', edit: 'trips' }[page] || page;
+  document.querySelectorAll('.tabs a').forEach(a => signedUp && name !== 'privacy' && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  const n = incoming.filter(q => q.status === 'pending' && !gone(q)).length;
+  $('#badge').hidden = !n; $('#badge').textContent = n;
+  const form = $('[data-form=post]'); if (form) syncPost(form);
+  if (moved) { scrollTo(0, 0); $('#app').focus({ preventScroll: true }); }
+  else if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
+}
+// New data arrived: redraw, unless that would wipe something being typed.
+function refresh() {
+  if (['post', 'edit', 'account'].includes(drawn) || $('#app details[open]') || document.activeElement?.id === 'rstop') {
+    const n = incoming.filter(q => q.status === 'pending' && !gone(q)).length;
+    $('#badge').hidden = !n; $('#badge').textContent = n;
+    return;
+  }
+  render();
+}
+function syncPost(f) {
+  const bike = f.vehicle.value === 'bike', back = f.dir.value === 'back';
+  $('#f-seats').hidden = bike; $('#f-helmet').hidden = !bike;
+  $('#l-home').textContent = back ? 'You finish at' : 'You start at';
+  $('#h-cost').textContent = `Up to ₹${MAX_COST[f.vehicle.value]} for a ${f.vehicle.value}, so it stays cost sharing.`;
+}
+let timer;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 4000); }
+function go(hash) { if (location.hash === hash) render(true); else location.hash = hash; }
+
+class Say extends Error {}
+const SAYS = {
+  'auth/invalid-credential': 'Email or password is wrong.', 'auth/wrong-password': 'That password is wrong.', 'auth/user-not-found': 'Email or password is wrong.',
+  'auth/email-already-in-use': 'That email already has an account. Sign in instead.', 'auth/invalid-email': 'Enter a full email address.',
+  'auth/weak-password': 'Choose a longer password.', 'auth/password-does-not-meet-requirements': 'Choose a stronger password.', 'auth/too-many-requests': 'Too many tries. Wait a few minutes, then try again.',
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups, then try again.', 'auth/popup-closed-by-user': 'The Google window was closed before finishing.', 'auth/cancelled-popup-request': '',
+  'auth/user-mismatch': 'Choose the same Google account you signed in with.', 'auth/network-request-failed': 'No internet connection. Try again.', 'unavailable': 'No internet connection. Try again.',
+  'permission-denied': 'That didn\'t go through. The ride may have changed, so check it and try again.',
+};
+async function run(el, fn) {
+  const btn = el.matches('form') ? $('button:not([type=button])', el) : el, box = el.matches('form') && $('.error', el);
+  if (btn.disabled) return;
+  if (box) box.textContent = '';
+  btn.disabled = true;
+  try {
+    if (!navigator.onLine) throw new Say('No internet connection. Try again.');
+    await fn();
+  } catch (e) {
+    const msg = e instanceof Say ? e.message : SAYS[e.code] ?? 'Something went wrong. Please try again.';
+    if (!(e instanceof Say)) console.error(e);
+    if (box && box.isConnected) box.textContent = msg; else if (msg) toast(msg);
+  } finally { btn.disabled = false; }
+}
+
+/* ---------- actions that change data ---------- */
+const reqRef = id => ref('requests', id);
+const move = status => ({ status, updatedAt: now() });
+async function requestSeat(id, stop) {
+  const r = rideBy(id), qid = `${id}_${user.uid}`, old = asked.find(q => q.id === qid), b = D.writeBatch(db);
+  if (old) b.update(reqRef(qid), { ...move('pending'), stop });
+  else b.set(reqRef(qid), { rideId: id, rider: user.uid, riderName: profile.name, driver: r.driver, driverName: r.driverName, stop, startsAt: r.startsAt, createdAt: now(), ...move('pending') });
+  b.set(D.doc(reqRef(qid), 'private', 'rider'), { phone: profile.phone });
+  await b.commit();
+}
+// Changes a request and the ride's seat count together, so seats can't be double-booked.
+function settle(q, status, step) {
+  return D.runTransaction(db, async t => {
+    const [rs, qs] = await Promise.all([t.get(ref('rides', q.rideId)), t.get(reqRef(q.id))]);
+    if (!live(qs.data())) throw new Say('This request was already closed.');
+    const was = qs.data().status, r = rs.data();
+    if (status === 'accepted') {
+      if (was === 'accepted') return;
+      if (r.status !== 'open' || r.taken >= r.seats) throw new Say('No seats left on this ride.');
+      t.set(D.doc(reqRef(q.id), 'private', 'driver'), { phone: profile.phone, upi: profile.upi });
+    }
+    t.update(reqRef(q.id), move(status));
+    if (status === 'accepted' || was === 'accepted') t.update(rs.ref, { taken: r.taken + step });
+  });
+}
+async function cancelRide(id) {
+  await D.updateDoc(ref('rides', id), { status: 'cancelled' });
+  await Promise.all(incoming.filter(q => q.rideId === id && live(q)).map(q => D.updateDoc(reqRef(q.id), move('ridecancelled'))));
+}
+async function block(who) {
+  await D.setDoc(ref('blocks', `${user.uid}_${who}`), { by: user.uid, who, createdAt: now() });
+  for (const q of asked.filter(q => q.driver === who && live(q) && !gone(q) && statusOf(q) === q.status)) await settle(q, 'cancelled', -1);
+  for (const q of incoming.filter(q => q.rider === who && live(q) && !gone(q))) await settle(q, 'declined', -1);
+}
+async function deleteAccount(password) {
+  if (usesPassword()) await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(user.email, password));
+  else await A.reauthenticateWithPopup(user, new A.GoogleAuthProvider());
+  const mine = async (name, f) => (await D.getDocs(D.query(col(name), D.where(f, '==', user.uid)))).docs;
+  const wipe = q => { const b = D.writeBatch(db); b.delete(D.doc(q.ref, 'private', 'rider')); b.delete(D.doc(q.ref, 'private', 'driver')); b.delete(q.ref); return b.commit(); };
+  for (const q of await mine('requests', 'rider')) {
+    const gone = !(await D.getDoc(ref('rides', q.data().rideId))).exists();
+    if (live(q.data()) && !gone) await settle({ id: q.id, ...q.data() }, 'cancelled', -1);
+    await wipe(q);
+  }
+  const rides = await mine('rides', 'driver');
+  for (const r of rides) if (r.data().status === 'open') await D.updateDoc(r.ref, { status: 'cancelled' });
+  for (const q of await mine('requests', 'driver')) await wipe(q);
+  for (const r of rides) await D.deleteDoc(r.ref);
+  for (const b of await mine('blocks', 'by')) await D.deleteDoc(b.ref);
+  await D.deleteDoc(ref('users', user.uid));
+  await A.deleteUser(user);
+}
+
+const acts = {
+  mode() { joining = !joining; render(); },
+  swap() { F.dir = F.dir === 'out' ? 'back' : 'out'; F.date = null; render(); },
+  date(d) { F.date = d.val; render(); },
+  vehicle(d) { F.vehicle = d.val; render(); },
+};
+const slow = {
+  google: () => A.signInWithPopup(auth, new A.GoogleAuthProvider()),
+  async signout() { await A.signOut(auth); go('#/find'); },
+  async forgot() {
+    const email = $('#email').value.trim();
+    if (!email) { $('#email').focus(); throw new Say('Type your email first, then tap this again.'); }
+    await A.sendPasswordResetEmail(auth, email); toast('If that email has an account, a reset link is on its way.');
+  },
+  async resend() { await A.sendEmailVerification(user); toast('Sent. Check your inbox and spam folder.'); },
+  async verified() {
+    await user.reload();
+    if (!auth.currentUser.emailVerified) throw new Say('Not confirmed yet. Open the link in the email first.');
+    await user.getIdToken(true); await loadProfile(); render(true);
+  },
+  async request(d) { await requestSeat(d.id, +$('#rstop').value); document.activeElement?.blur(); render(); toast(`Request sent to ${rideBy(d.id).driverName}`); },
+  async cancel(d) { await settle(asked.find(q => q.id === d.id), 'cancelled', -1); toast('Cancelled'); },
+  async accept(d) { await settle(incoming.find(q => q.id === d.id), 'accepted', 1); toast('Accepted. You can now see each other\'s number.'); },
+  async decline(d) { await settle(incoming.find(q => q.id === d.id), 'declined', -1); toast('Done'); },
+  async cancelRide(d) { if (confirm('Cancel this ride? Everyone who asked for a seat will see that it is cancelled.')) { await cancelRide(d.id); toast('Ride cancelled'); } },
+  async block(d) { await block(d.who); render(true); toast('Blocked'); },
+  async unblock(d) { await D.deleteDoc(ref('blocks', d.id)); blocks = blocks.filter(b => b.id !== d.id); render(); toast('Unblocked'); },
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  if (acts[b.dataset.act]) acts[b.dataset.act](b.dataset); else run(b, () => slow[b.dataset.act](b.dataset));
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'fstop') { F.stop = +e.target.value; render(); }
+  const f = e.target.closest('[data-form=post]'); if (!f) return;
+  if (e.target.name === 'dir') f.time.value = f.dir.value === 'back' ? '18:00' : '08:30';
+  if (e.target.name === 'vehicle') f.cost.value = f.vehicle.value === 'bike' ? 30 : 50;
+  syncPost(f);
+});
+
+const need = (ok, msg, el) => { if (!ok) { el?.focus(); throw new Say(msg); } };
+const forms = {
+  async signin(f, v) { await A.signInWithEmailAndPassword(auth, v.email.trim(), v.password); },
+  async join(f, v) {
+    need(v.password.length >= 8, 'Use at least 8 characters for your password.', f.password);
+    const c = await A.createUserWithEmailAndPassword(auth, v.email.trim(), v.password);
+    await A.sendEmailVerification(c.user);
+  },
+  async profile(f, v) {
+    const phone = v.phone.replace(/[\s-]/g, '').replace(/^(\+91|0)(?=\d{10}$)/, ''), name = v.name.trim(), upi = v.upi.trim();
+    need(name.length >= 2, 'Add your name.', f.elements.name);
+    need(/^[6-9]\d{9}$/.test(phone), 'Enter a 10-digit Indian mobile number.', f.phone);
+    need(!upi || /^[\w.-]+@[A-Za-z0-9.-]+$/.test(upi), 'That UPI ID doesn\'t look right. It should look like name@bank.', f.upi);
+    need(profile || v.adult, 'Please confirm you are 18 or older.', f.adult);
+    const isNew = !profile, p = { name, phone, upi, stop: +v.stop, role: v.role, adult: true, createdAt: isNew ? now() : profile.createdAt };
+    await D.setDoc(ref('users', user.uid), p);
+    if (isNew) { await loadProfile(); go('#/find'); toast(`Welcome, ${name}`); } else { profile = p; toast('Saved'); }
+  },
+  async post(f, v) {
+    const days = new FormData(f).getAll('days'), cost = Number(v.cost), max = MAX_COST[v.vehicle], bike = v.vehicle === 'bike';
+    need(v.model.trim(), 'Add the colour and model so riders can spot you.', f.model);
+    need(v.time, 'Add the time you leave.', f.time);
+    need(days.length, 'Pick at least one day.', $('[name=days]', f));
+    need(v.cost !== '' && Number.isInteger(cost) && cost >= 0 && cost <= max, `Cost per seat must be a whole number from ₹0 to ₹${max}.`, f.cost);
+    const starts = days.map(d => new Date(`${d}T${v.time}:00+05:30`));
+    need(starts.every(d => d > new Date()), 'That time has already passed today. Untick today or change the time.', f.time);
+    need(!starts.some(d => myRides.some(r => r.status === 'open' && +start(r) === +d)), 'You already offer a ride at that time.', f.time);
+    const b = D.writeBatch(db);
+    for (const d of starts) b.set(D.doc(col('rides')), { driver: user.uid, driverName: profile.name, dir: v.dir, vehicle: v.vehicle, model: v.model.trim(), home: +v.home, startsAt: D.Timestamp.fromDate(d), seats: bike ? 1 : +v.seats, taken: 0, cost, helmet: bike && !!v.helmet, note: v.note.trim(), status: 'open', createdAt: now() });
+    await b.commit(); go('#/trips'); toast(days.length > 1 ? `${days.length} rides offered` : 'Ride offered');
+  },
+  async edit(f, v) {
+    need(v.model.trim(), 'Add the colour and model.', f.model);
+    const r = rideBy(f.dataset.id);
+    await D.updateDoc(ref('rides', r.id), { model: v.model.trim(), note: v.note.trim(), seats: v.seats ? +v.seats : r.seats, helmet: r.vehicle === 'bike' && !!v.helmet });
+    go('#/trips'); toast('Saved');
+  },
+  async report(f, v) {
+    await D.setDoc(D.doc(col('reports')), { by: user.uid, who: f.dataset.who, rideId: f.dataset.ride, why: v.why, createdAt: now() });
+    await block(f.dataset.who); render(true); toast('Reported and blocked');
+  },
+  async delete(f, v) {
+    need(!usesPassword() || v.delpass, 'Enter your password.', f.delpass);
+    if (!confirm('Delete your account for good?')) return;
+    stops.forEach(s => s()); stops = [];
+    try { await deleteAccount(v.delpass); } catch (e) { stopListening(); await loadProfile(); throw e; }
+    go('#/find'); toast('Your account is deleted');
+  },
+};
+document.addEventListener('submit', e => { e.preventDefault(); const f = e.target; run(f, () => forms[f.dataset.form](f, Object.fromEntries(new FormData(f)))); });
+addEventListener('hashchange', () => render(true));
+setInterval(refresh, 60e3); // drop rides that have just left
+
+A.onAuthStateChanged(auth, async u => {
+  stopListening(); user = u; ready = true; joining = false; render(true);
+  if (!u?.emailVerified) return;
+  try { await loadProfile(); render(true); } catch (e) { console.error(e); $('#app').innerHTML = '<div class="empty"><p>Could not load your account. Check your connection and refresh the page.</p></div>'; }
+});
+$('#local').hidden = !LOCAL;
