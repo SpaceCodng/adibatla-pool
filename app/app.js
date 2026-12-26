@@ -292,7 +292,7 @@ const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? '
   <p>Data is stored with Google Firebase, with the database in Mumbai. We don't sell it or use it for ads.</p>
   <h2>Deleting your data</h2><p>Open Account, then Delete my account. This removes your login, profile, rides, requests and block list. Reports are kept so the organiser can act on them.</p>
   <h2>Stay safe</h2><ul><li>We check email addresses, not identity, driving licences or insurance. Check these yourself.</li><li>Match the vehicle and the person before you get in, and tell someone your trip.</li><li>Always wear a helmet on a bike and a seat belt in a car.</li><li>Pay only your share of the cost, and never share an OTP or UPI PIN.</li><li>In an emergency, call 112.</li></ul>
-  <h2>Questions</h2><p>Contact the organiser who invited you.</p></div>`;
+  <h2>Contact us</h2><p><a href="https://docs.google.com/forms/d/e/1FAIpQLSf5XH9nvq8C1sdfW0qli-xMZK4OIeT_RVnFNqsGV2Gc1DRPIA/viewform?usp=pp_url&amp;entry.1445519483=Question+or+problem:+" target="_blank" rel="noopener">Send a message with our Google Form</a>. Write it in the box that starts with "Question or problem". The form also asks a few short questions about your travel.</p><p>For a reply, add your WhatsApp number at the end of the form. Only the organiser sees it.</p></div>`;
 
 /* ---------- drawing ---------- */
 const PAGES = { find: findPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, account: accountPage, stats: statsPage };
