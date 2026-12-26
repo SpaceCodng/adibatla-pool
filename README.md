@@ -1,10 +1,16 @@
-# LB Nagar–Adibatla Pool (prototype)
+# LB Nagar–Adibatla Pool
 
-A clickable demo for sharing car and bike rides between LB Nagar and Adibatla, Hyderabad.
+Share car and bike rides between LB Nagar and Adibatla, Hyderabad, and split the petrol cost.
 
-Open `index.html` in a browser. There is nothing to install.
+- **App:** https://spacecodng.github.io/adibatla-pool/ (opens `app/`). Needs a free account.
+- **Demo:** https://spacecodng.github.io/adibatla-pool/demo/. Made-up people and rides, no account, saved only in your browser.
 
-- All people, phone numbers, ratings and rides are made up.
-- There is no login or server. Everything you do is saved only in your own browser.
-- Use **view as** at the top to switch between riders and drivers, and **Reset demo** to start again.
-- Stop names, travel times and cost limits are estimates. Edit them in `data.js`.
+This is a small trial. It checks email addresses, not identity, licences or insurance.
+
+## Code
+
+- `app/` is the real app. It uses Firebase Authentication and Cloud Firestore.
+- `demo/` is the demo.
+- `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit, change it in `firestore.rules` too.
+- `firestore.rules` controls who can read and change data.
+- `tests/` runs only against the local Firebase emulators. The commands are at the top of each file.

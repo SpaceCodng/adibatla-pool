@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LB Nagar–Adibatla Pool demo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../style.css?v=3">
+</head>
+<body>
+<aside class="interest">
+  <p><strong>This is a demo.</strong> <a href="../app/">Open the real app</a></p>
+  <a href="https://docs.google.com/forms/d/e/1FAIpQLSf5XH9nvq8C1sdfW0qli-xMZK4OIeT_RVnFNqsGV2Gc1DRPIA/viewform" target="_blank" rel="noopener">I'm interested</a>
+</aside>
+<div class="demo">
+  <label for="who">Demo: view as</label>
+  <select id="who"></select>
+  <button id="reset" type="button">Reset demo</button>
+</div>
+<nav class="tabs" aria-label="Main">
+  <a href="#/find">Find a ride</a>
+  <a href="#/post">Offer a ride</a>
+  <a href="#/trips">My trips <span id="badge" hidden></span></a>
+</nav>
+<main id="app" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="../data.js?v=2"></script>
+<script src="app.js"></script>
+</body>
+</html>
