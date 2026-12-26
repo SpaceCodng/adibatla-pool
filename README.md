@@ -14,6 +14,8 @@ This is a small trial. It checks email addresses, not identity, licences or insu
 - `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit or a stop time, change it in `firestore.rules` too.
 - `firestore.rules` controls who can read and change data.
 - `tests/` runs only against the local Firebase emulators. The commands are at the top of each file. `app-flow.js` covers planned rides, `now-flow.js` covers Ride now, `trip-flow.js` covers the live trip page (status, pickup code, map, location).
+- `app/city.js` holds the All Hyderabad places, distances and times. Only add places at the end, and add them to `firestore.rules` too. `city-flow.js` tests this section.
+- `app/config.js` holds the optional Google Maps key. Without one, the live trip map uses OpenStreetMap.
 - `app/road.js` holds the road line and stop positions for the map (OpenStreetMap data). `app/vendor/` holds Leaflet, the map library.
 - `app/fonts/` holds the Overpass font (SIL Open Font License, see `OFL.txt`).
 

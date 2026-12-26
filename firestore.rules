@@ -15,13 +15,16 @@ rules_version = '2';
 //   "Ride now" posts also have from and to, stops 0-7 where the driver starts and finishes.
 //   They leave within 30 minutes and take riders until 30 minutes after leaving, or arrival if sooner.
 //   Their cost is for the whole road; the app shows each rider a share for their part of it.
+//   All Hyderabad rides have area 'city', from and to (places in app/city.js) and mins (travel time).
+//   They can be planned or leave now. cost is per seat for the whole trip, capped by its distance.
 // requests/{rideId_riderUid}       only that rider, that driver and organisers can read
 //   rideId, rider, riderName, driver, driverName, stop 0-6, startsAt,
 //   status pending|accepted|declined|cancelled|ridecancelled|invited, createdAt, updatedAt
-//   For "Ride now", stop is the pickup and drop is where they get off, both 0-7.
+//   For "Ride now", stop is the pickup and drop is where they get off, both 0-7,
+//   or places in app/city.js for an All Hyderabad ride.
 //   invited: a driver offered a seat to someone in wanted; the rider then accepts or cancels
 // wanted/{uid}                     members can read; "I need a ride now", one per member
-//   rider, riderName, from 0-7, to 0-7, createdAt; drivers can answer it for 30 minutes
+//   rider, riderName, from, to, area 'city' (optional), createdAt; drivers can answer it for 30 minutes
 // requests/{id}/private/rider      { phone }       driver reads it only once accepted
 // requests/{id}/private/driver     { phone, upi }  rider reads it only once accepted
 //   phone is '' until that person chooses to share it
@@ -79,9 +82,22 @@ service cloud.firestore {
       return duration.value(math.abs(m[a] - m[b]), 'm');
     }
     function isNow(ride) { return 'from' in ride; }
+    // All Hyderabad. Places in app/city.js order: 5 digits latitude, 5 digits longitude, in thousandths.
+    function isCity(x) { return x.get('area', '') == 'city'; }
+    function isPlace(n) { return whole(n, 0, 115); }
+    function straight(a, b) {
+      let p = '17389784771723378564173747847617502785091752478324174357844517480785511736778431175417836417357784551747778422174187844017438784571749178306173217856017420785831753078516174527841517477784791736878536173457851717494783251732578481173597847417469786021736978526174437838817472785701745778433174477843817334784681741378339174447835217527784201742678502175757842417451786841738578403174207854117482783631732878605174047848317449783831719278647172997858217510784791749978389174497849617428784141739078498174857856117341785331741278461174177836617395783371745978373174597836417384784841749478402174857841217483785731740478465173787842217350785481748878316174377840017492783421737778494174517853717404783771745178505174037845117394784341743678520173807848617496783731747278426174627855717418785001742878553173917855917398785061739278470173987848917392783601747078536175157838217429784511744378486175297826717395785931752078397174427837717320784021724078429174077849717467785401736078515174897854217452784451735678532174367850517406784011726178393174267845917442784421748978473174287852817475782851747578507174007841217212784761727578589174007856017330785681743978428';
+      let y = (int(p[a * 10:a * 10 + 5]) - int(p[b * 10:b * 10 + 5])) * 0.1106;
+      let x = (int(p[a * 10 + 5:a * 10 + 10]) - int(p[b * 10 + 5:b * 10 + 10])) * 0.1061;
+      return math.sqrt(y * y + x * x);
+    }
+    // Cost per seat grows with distance, so a ride only covers its petrol. app.js uses the same sum.
+    function cityCost(d) {
+      return d.cost <= 120 && d.cost <= 10 + straight(d.from, d.to) * 1.5 * (d.vehicle == 'bike' ? 2.2 : d.seats > 4 ? 1.9 : 2.7);
+    }
     // Expected arrival. Planned rides always run between a home stop and Adibatla.
     function arrival(ride) {
-      return ride.startsAt + (isNow(ride) ? minutes(ride.from, ride.to) : minutes(ride.home, 7));
+      return ride.startsAt + (isCity(ride) ? duration.value(ride.mins, 'm') : isNow(ride) ? minutes(ride.from, ride.to) : minutes(ride.home, 7));
     }
     // Planned rides take riders until they leave, "Ride now" posts a little longer.
     function takesRiders(ride) {
@@ -91,10 +107,16 @@ service cloud.firestore {
     }
     // The rider's part of the road lies on the driver's way, and the driver hasn't passed the pickup.
     function onTheWay(ride, stop, drop) {
+      return isCity(ride)
+        ? isPlace(stop) && isPlace(drop) && stop != drop
+          && straight(ride.from, stop) + straight(stop, drop) + straight(drop, ride.to) <= straight(ride.from, ride.to) * 1.6 + 5
+        : onTheRoad(ride, stop, drop);
+    }
+    function onTheRoad(ride, stop, drop) {
       return (ride.from < ride.to
           ? ride.from <= stop && stop < drop && drop <= ride.to
           : ride.from >= stop && stop > drop && drop >= ride.to)
-        && request.time < ride.startsAt + minutes(ride.from, stop) + duration.value(1, 'm');
+        && request.time < ride.startsAt + minutes(ride.from, stop) + duration.value(5, 'm');
     }
     // When a driver can update the trip and share their position.
     function tripTime(ride) {
@@ -116,7 +138,7 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
     function isValidRide(d) {
-      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further', 'from', 'to'])
+      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further', 'from', 'to', 'area', 'mins'])
         && d.keys().hasAll(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
         && text(d.driver, 1, 128) && text(d.driverName, 2, 40)
         && d.dir in ['out', 'back']
@@ -124,25 +146,31 @@ service cloud.firestore {
         && text(d.get('further', ''), 0, 60)
         && whole(d.home, 0, 6)
         // Early rides could cost up to 70, so they must stay editable. New cars: see create.
-        && ((d.vehicle == 'car' && whole(d.seats, 1, 6) && whole(d.cost, 0, 70))
-          || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, 40)))
+        && ((d.vehicle == 'car' && whole(d.seats, 1, 6) && whole(d.cost, 0, isCity(d) ? 120 : 70))
+          || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, isCity(d) ? 120 : 40)))
         && whole(d.taken, 0, d.seats)
         && d.helmet is bool
         && d.status in ['open', 'cancelled']
         && d.startsAt is timestamp && d.createdAt is timestamp
-        && ((!('from' in d) && !('to' in d))
+        && (('area' in d
+            && d.area == 'city' && isPlace(d.from) && isPlace(d.to) && d.from != d.to
+            && whole(d.mins, 1, 240) && d.dir == 'out' && d.home == 0 && !('further' in d))
+          || (!('area' in d) && !('mins' in d) && isRoadRide(d)));
+    }
+    function isRoadRide(d) {
+      return ((!('from' in d) && !('to' in d))
           || (whole(d.from, 0, 7) && whole(d.to, 0, 7) && d.from != d.to
             && d.dir == (d.from < d.to ? 'out' : 'back')
             && d.home == (d.from < d.to ? d.from : d.to)));
     }
     // More seats, lower share, so a full big car still only covers its petrol.
-    function fairCost(d) { return d.cost <= (d.seats > 4 ? 35 : 50); }
+    function fairCost(d) { return isCity(d) ? cityCost(d) : d.cost <= (d.seats > 4 ? 35 : 50); }
     function isValidRequest(d) {
       return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt', 'drop', 'step', 'code'])
         && d.keys().hasAll(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
         && text(d.rideId, 1, 64) && text(d.rider, 1, 128) && text(d.driver, 1, 128)
         && text(d.riderName, 2, 40) && text(d.driverName, 2, 40)
-        && ('drop' in d ? whole(d.stop, 0, 7) && whole(d.drop, 0, 7) : whole(d.stop, 0, 6))
+        && ('drop' in d ? isPlace(d.stop) && isPlace(d.drop) : whole(d.stop, 0, 6))
         && d.status in ['pending', 'accepted', 'declined', 'cancelled', 'ridecancelled', 'invited']
         && d.startsAt is timestamp && d.createdAt is timestamp
         && (!('step' in d) || d.step in ['coming', 'here', 'riding', 'done'])
@@ -174,7 +202,10 @@ service cloud.firestore {
         && next().taken == 0 && next().status == 'open'
         && fairCost(next())
         && next().createdAt == request.time
-        && (isNow(next())
+        && (isCity(next())
+          ? next().startsAt > request.time - duration.value(5, 'm') && next().startsAt < request.time + duration.value(9, 'd')
+            && next().mins <= 20 + straight(next().from, next().to) * 8
+          : isNow(next())
           ? next().startsAt > request.time - duration.value(5, 'm') && next().startsAt < request.time + duration.value(35, 'm')
           : next().startsAt > request.time && next().startsAt < request.time + duration.value(9, 'd'));
 
@@ -248,11 +279,11 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
 
       function isValidWanted(d) {
-        return d.keys().hasOnly(['rider', 'riderName', 'from', 'to', 'createdAt'])
+        return d.keys().hasOnly(['rider', 'riderName', 'from', 'to', 'createdAt', 'area'])
           && d.keys().hasAll(['rider', 'riderName', 'from', 'to', 'createdAt'])
           && d.rider == uid() && d.riderName == me().name
-          && whole(d.from, 0, 7) && whole(d.to, 0, 7) && d.from != d.to
-          && d.createdAt == request.time;
+          && ('area' in d ? d.area == 'city' && isPlace(d.from) && isPlace(d.to) : whole(d.from, 0, 7) && whole(d.to, 0, 7))
+          && d.from != d.to && d.createdAt == request.time;
       }
     }
 
@@ -327,7 +358,7 @@ service cloud.firestore {
         let want = get(/databases/$(database)/documents/wanted/$(d.rider)).data;
         return ride.driver == uid() && d.rider != uid() && isNow(ride) && 'drop' in d
           && takesRiders(ride) && ride.taken < ride.seats && ride.startsAt == d.startsAt
-          && want.riderName == d.riderName && want.from == d.stop && want.to == d.drop
+          && want.riderName == d.riderName && isCity(want) == isCity(ride) && want.from == d.stop && want.to == d.drop
           && want.createdAt > request.time - duration.value(30, 'm')
           && onTheWay(ride, d.stop, d.drop) && noBlocks(d.rider, uid());
       }

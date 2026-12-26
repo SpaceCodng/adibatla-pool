@@ -380,3 +380,42 @@ test('trip: only riders on board see where the driver is', async () => {
   await setDoc(CODE('rita'), { code: '1234' }); await step('riding', { code: '1234' }); await ok(look('rita')); await step('done'); await no(look('rita'));
   await no(deleteDoc(doc(db('rita'), 'rides/r/live/driver'))); await ok(updateDoc(doc(db('dan'), 'rides/r'), { status: 'cancelled' })); await no(spot()); await ok(deleteDoc(doc(db('dan'), 'rides/r/live/driver')));
 });
+
+/* ---------- All Hyderabad ---------- */
+// Places in app/city.js: 63 LB Nagar, 25 Dilsukhnagar, 52 Khairatabad, 42 HITEC City, 32 Gachibowli, 36 Ghatkesar, 94 airport
+const city = (x = {}) => ride({ area: 'city', from: 63, to: 42, mins: 56, cost: 65, startsAt: inHours(20), ...x });
+const cityReq = (uid, x = {}) => req(uid, { stop: 25, drop: 52, startsAt: START, ...x });
+const cityUp = async (x = {}) => { START = x.startsAt || inHours(20); await seed(d => setDoc(doc(d, 'rides/r'), city({ startsAt: START, ...x }))); };
+const cityAsk = (uid, x) => { const d = db(uid), b = writeBatch(d); b.set(R(d, uid), cityReq(uid, x)); b.set(doc(R(d, uid), 'private/rider'), { phone: '' }); return b.commit(); };
+
+test('city: posting rides, with cost capped by distance', async () => {
+  const p = (x, uid = 'dan') => setDoc(doc(db(uid), 'rides/new' + Math.random()), city(x));
+  await ok(p()); await ok(p({ startsAt: Timestamp.now() })); await ok(p({ vehicle: 'bike', seats: 1, cost: 55 })); await ok(p({ from: 25, to: 63, mins: 15, cost: 15 })); await ok(p({ seats: 6, cost: 45 }));
+  for (const bad of [{ cost: 121 }, { cost: 95 }, { from: 25, to: 63, mins: 15, cost: 40 }, { vehicle: 'bike', seats: 1, cost: 80 }, { seats: 6, cost: 80 }, { mins: 241 }, { from: 25, to: 63, mins: 90, cost: 15 }, { mins: '56' }, { from: 116 }, { to: 63 }, { to: -1 }, { area: 'moon' }, { further: 'Koti' }, { dir: 'back' }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 10) }, { driver: 'rita' }, { taken: 1 }]) await no(p(bad));
+  const { mins: _, ...noMins } = city(); await no(setDoc(doc(db('dan'), 'rides/x'), noMins)); await no(setDoc(doc(db('dan'), 'rides/x'), ride({ mins: 20 })));
+  await cityUp(); await no(updateDoc(doc(db('dan'), 'rides/r'), { cost: 60 })); await no(updateDoc(doc(db('dan'), 'rides/r'), { to: 32 })); await cityUp({ cost: 85 }); await no(updateDoc(doc(db('dan'), 'rides/r'), { seats: 6 }));
+});
+test('city: riders ask only for a trip on the way', async () => {
+  await cityUp(); await no(cityAsk('rita', { drop: 36 })); await no(cityAsk('rita', { stop: 94 })); await no(cityAsk('rita', { stop: 42, drop: 63 })); await no(cityAsk('rita', { drop: 25 })); await no(cityAsk('rita', { drop: 116 }));
+  await no(ask('rob', { stop: 2, startsAt: START })); await ok(cityAsk('rita')); await ok(accept('rita', 1));
+});
+test('city: seats close 30 minutes after leaving, chat after arrival', async () => {
+  await cityUp({ startsAt: mins(-20) }); await ok(cityAsk('rita')); await ok(accept('rita', 1));
+  await cityUp({ startsAt: mins(-31) }); await no(cityAsk('rob'));
+  const say = () => setDoc(doc(db('rita'), 'rides/r/messages/m' + Math.random()), { by: 'rita', name: 'rita', text: 'hi', createdAt: now() });
+  await ok(say()); await cityUp({ startsAt: mins(-115) }); await ok(say()); await cityUp({ startsAt: mins(-118) }); await no(say());
+});
+test('city: a wanted post and an offered seat must match', async () => {
+  const want = (x = {}) => setDoc(doc(db('rita'), 'wanted/rita'), { rider: 'rita', riderName: 'rita', from: 25, to: 52, area: 'city', createdAt: now(), ...x });
+  await ok(want()); for (const bad of [{ from: 116 }, { to: 25 }, { area: 'road' }, { place: 'home' }]) await no(want(bad));
+  await no(setDoc(doc(db('rita'), 'wanted/rita'), { rider: 'rita', riderName: 'rita', from: 25, to: 52, createdAt: now() }));
+  await cityUp({ startsAt: mins(5) });
+  const invite = (x = {}) => { const d = db('dan'), b = writeBatch(d); b.set(R(d, 'rita'), cityReq('rita', { status: 'invited', ...x })); b.set(doc(R(d, 'rita'), 'private/driver'), { phone: '', upi: 'dan@upi' }); return b.commit(); };
+  await no(invite({ drop: 42 })); await ok(invite());
+  await seed(async d => { await deleteDoc(R(d, 'rita')); await setDoc(doc(d, 'wanted/rita'), { rider: 'rita', riderName: 'rita', from: 2, to: 5, createdAt: now() }); });
+  await no(invite({ stop: 2, drop: 5 }));
+});
+test('city: trip status and position work the same way', async () => {
+  await cityUp({ startsAt: mins(10) }); await cityAsk('rita'); await accept('rita', 1); await setDoc(CODE('rita'), { code: '1234' });
+  await ok(step('coming')); await ok(spot()); await ok(look('rita')); await no(step('riding', { code: '9999' })); await ok(step('riding', { code: '1234' })); await ok(step('done')); await no(look('rita'));
+});
