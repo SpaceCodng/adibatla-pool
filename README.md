@@ -2,8 +2,8 @@
 
 Share car and bike rides between LB Nagar and Adibatla, Hyderabad, and split the petrol cost.
 
-- **App:** https://spacecodng.github.io/adibatla-pool/ (opens `app/`). Needs a free account.
-- **Demo:** https://spacecodng.github.io/adibatla-pool/demo/. Made-up people and rides, no account, saved only in your browser.
+- **App:** https://adibatla-pool.web.app/ (opens `app/`). Needs a free account.
+- **Demo:** https://adibatla-pool.web.app/demo/. Made-up people and rides, no account, saved only in your browser.
 
 This is a small trial. It checks email addresses, not identity, licences or insurance.
 
@@ -14,3 +14,7 @@ This is a small trial. It checks email addresses, not identity, licences or insu
 - `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit, change it in `firestore.rules` too.
 - `firestore.rules` controls who can read and change data.
 - `tests/` runs only against the local Firebase emulators. The commands are at the top of each file.
+
+## Publishing
+
+Every push to `main` publishes the website to Firebase Hosting (`.github/workflows/firebase-hosting-merge.yml`). Changes to `firestore.rules` are not included: test them, then run `npx firebase-tools deploy --only firestore`.
