@@ -15,7 +15,8 @@ const STOPS = [
 ];
 
 // Highest cost share allowed per seat, so rides stay cost sharing and not profit.
-const MAX_COST = { car: 50, bike: 40 };
+// bigCar applies to cars offering 5 or 6 seats.
+const MAX_COST = { car: 50, bike: 40, bigCar: 35 };
 
 const PEOPLE = {
   kiran:  { name: 'Kiran',  woman: false, phone: '00000 00001', upi: 'kiran@example',  stars: 4.6, n: 11 },

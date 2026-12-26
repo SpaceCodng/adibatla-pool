@@ -43,11 +43,16 @@ const ends = dir => dir === 'out' ? ['LB Nagar', 'Adibatla'] : ['Adibatla', 'LB 
 const furtherLabel = dir => dir === 'back' ? 'Going further to' : 'Coming from';
 const kind = r => r.vehicle === 'car' ? 'Car' : 'Bike';
 const col = name => D.collection(db, name), ref = (...p) => D.doc(db, ...p);
+const maxCost = (vehicle, seats) => vehicle === 'bike' ? MAX_COST.bike : seats > 4 ? MAX_COST.bigCar : MAX_COST.car;
+const icon = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const avatar = (name, big) => `<span class="face f${[...name].reduce((n, c) => n + c.codePointAt(0), 0) % 5}${big ? ' big' : ''}" aria-hidden="true">${esc(name.trim().split(/\s+/).slice(0, 2).map(w => [...w].find(c => /[\p{L}\p{N}]/u.test(c)) || '').join('').toUpperCase() || '?')}</span>`;
 const live = q => q.status === 'pending' || q.status === 'accepted';
 
 /* ---------- live data ---------- */
 let user = null, profile, rides = [], myRides = [], asked = [], incoming = [], blocks = [];
 const oldRides = new Map(), feeds = new Map(), feed = new Map(); // feeds: open listeners, feed: what they last sent
+const scores = new Map(); // member id to { sum, count }
+let given = []; // ratings this member has sent
 let stops = [], admin = false, stats = null;
 const F = { dir: new Date().getHours() < 12 ? 'out' : 'back', stop: 0, vehicle: 'all', date: null };
 const rideBy = id => rides.find(r => r.id === id) || myRides.find(r => r.id === id) || oldRides.get(id);
@@ -55,7 +60,7 @@ const isBlocked = who => blocks.some(b => b.who === who);
 
 function stopListening() {
   stops.forEach(f => f()); stops = [];
-  profile = undefined; rides = []; myRides = []; asked = []; incoming = []; blocks = []; F.date = null; admin = false; stats = null;
+  profile = undefined; rides = []; myRides = []; asked = []; incoming = []; blocks = []; given = []; scores.clear(); F.date = null; admin = false; stats = null;
   oldRides.clear(); feeds.forEach(f => f()); feeds.clear(); feed.clear();
 }
 function listen(q, set) {
@@ -74,6 +79,8 @@ async function loadProfile() {
   listen(D.query(col('requests'), ...mine('rider')), x => { asked = x; needRides(x); });
   listen(D.query(col('requests'), ...mine('driver')), x => incoming = x);
   listen(D.query(col('blocks'), ...mine('by')), x => blocks = x);
+  listen(D.query(col('ratings'), ...mine('by')), x => given = x);
+  rating(user.uid);
 }
 async function needRides(reqs) {
   await Promise.all(reqs.filter(q => !oldRides.has(q.rideId)).map(async q => {
@@ -103,6 +110,17 @@ function syncFeeds() {
     }, e => { console.error(e); feeds.delete(k); feed.delete(k); }));
   });
 }
+// Stars show after 3 ratings, so nobody can tell who gave which one.
+function rating(who) {
+  if (!scores.has(who)) {
+    scores.set(who, null);
+    D.getDoc(ref('scores', who)).then(d => { if (d.exists()) { scores.set(who, d.data()); refresh(); } }).catch(console.error);
+  }
+  const x = scores.get(who);
+  return x?.count >= 3 ? `<span class="rated">${icon('star')}<span class="sr">Rated </span>${(x.sum / x.count).toFixed(1)} <span class="soft">(${x.count})</span></span>` : '<span class="rated soft">New member</span>';
+}
+const person = (who, name, sub = '') => `<div class="person">${avatar(name)}<div><h3>${esc(name)}</h3><p>${rating(who)}${sub}</p></div></div>`;
+
 // Unread counts live in this browser only.
 const seenKey = k => `seen:${user.uid}:${k}`;
 const shown = k => (feed.get(k) || []).filter(m => !isBlocked(m.by));
@@ -118,8 +136,10 @@ const field = (id, label, type, attrs = '', hint = '') => `<div class="field"><l
 const error = '<p class="error" role="alert"></p>';
 let joining = false;
 const signInPage = () => `
-  <div class="sign"><div><h1><span class="from">Share your daily ride</span><span class="to fit">LB Nagar – Adibatla</span></h1></div></div>
-  <div class="panel">
+  <div class="hero"><div class="pitch"><h1>Going to Adibatla? Share the ride.</h1>
+    <p>Find someone already driving between LB Nagar and Adibatla, or offer the empty seats in your own car or on your bike. Everyone splits the petrol.</p>
+    <ul class="facts"><li><strong>₹${MAX_COST.car}</strong> the most a car seat can cost</li><li><strong>₹${MAX_COST.bike}</strong> the most a bike seat can cost</li><li><strong>₹0</strong> taken by us</li></ul></div>
+  <div class="panel login">
     <h2>${joining ? 'Create your account' : 'Sign in'}</h2>
     <button type="button" class="btn plain wide" data-act="google">Continue with Google</button>
     <p class="or">or use email</p>
@@ -128,9 +148,20 @@ const signInPage = () => `
       ${field('password', 'Password', 'password', `autocomplete="${joining ? 'new' : 'current'}-password" required`, joining ? 'At least 8 characters.' : '')}
       ${error}<button class="btn wide">${joining ? 'Create account' : 'Sign in'}</button>
     </form>
-    <button type="button" class="linkish" data-act="mode">${joining ? 'I already have an account' : 'New here? Create an account'}</button>
-    ${joining ? '' : '<button type="button" class="linkish" data-act="forgot">I forgot my password</button>'}
-  </div>`;
+    <div class="links"><button type="button" class="linkish" data-act="mode">${joining ? 'I already have an account' : 'New here? Create an account'}</button>
+    ${joining ? '' : '<button type="button" class="linkish" data-act="forgot">I forgot my password</button>'}</div>
+  </div></div>
+  <section><h2>One road, ${STOPS.length} stops</h2><p class="soft">Minutes are approximate, from LB Nagar Metro.</p>
+    <ol class="road">${STOPS.map(x => `<li><strong>${x.name}</strong><span>${x.min ? x.min + ' min' : 'Start'}</span></li>`).join('')}</ol></section>
+  <section><h2>How it works</h2><ol class="steps">
+    <li><h3>Pick your day and stop</h3><p>See who is driving, when they reach your stop, and what the seat costs.</p></li>
+    <li><h3>Ask for a seat</h3><p>The driver accepts or declines. Once accepted, a ride chat opens so you can agree where to meet.</p></li>
+    <li><h3>Ride, pay, rate</h3><p>Pay your share straight to the driver. Afterwards you rate each other.</p></li></ol></section>
+  <section><h2>Before you get in</h2><ul class="safe">
+    <li>${icon('lock')}<div><h3>Your number stays hidden</h3><p>Chat first. Share your number only if you want to.</p></div></li>
+    <li>${icon('share')}<div><h3>Share your trip</h3><p>Send the driver, vehicle and arrival time to someone at home.</p></div></li>
+    <li>${icon('shield')}<div><h3>Report and block</h3><p>A blocked member can't join your rides or message you.</p></div></li>
+    <li>${icon('person')}<div><h3>Check for yourself</h3><p>We check email addresses only, not identity, licences or insurance.</p></div></li></ul></section>`;
 const verifyPage = () => `<h1>Check your email</h1><div class="panel">
   <p>We sent a link to <strong>${esc(user.email)}</strong>. Open it, then come back here. Check your spam folder too.</p>
   <div class="actions"><button type="button" class="btn" data-act="verified">I opened the link</button>
@@ -167,20 +198,21 @@ function findPage() {
   const day = keys.includes(F.date) ? F.date : keys.find(k => pool.some(r => dayKey(start(r)) === k)) || keys[0];
   const list = pool.filter(r => dayKey(start(r)) === day).sort((a, b) => at(a, F.stop) - at(b, F.stop));
   const [from, to] = ends(F.dir), out = F.dir === 'out', date = days[keys.indexOf(day)];
-  return `<div class="sign"><div>
-    <div class="sign-row"><h1><span class="from">${from} to</span><span class="to">${to}</span></h1><button type="button" class="swap" id="swap" data-act="swap">Swap</button></div>
+  return `<div class="find"><div class="search"><div class="sign"><div>
+    <div class="sign-row"><h1><span class="from">${from} to</span><span class="to">${to}</span></h1><button type="button" class="swap" id="swap" data-act="swap">${icon('swap')}Swap</button></div>
     <div class="stop-pick"><label for="fstop">${out ? 'Pick me up at' : 'Drop me at'}</label><select id="fstop">${stopOptions(F.stop)}</select></div></div></div>
   <div class="days week" role="group" aria-label="Day">${days.map((d, i) => chip('date', keys[i], keys[i] === day, `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`)).join('')}</div>
   <div class="filters" role="group" aria-label="Vehicle">${chip('vehicle', 'all', F.vehicle === 'all', 'All')}${chip('vehicle', 'car', F.vehicle === 'car', 'Car')}${chip('vehicle', 'bike', F.vehicle === 'bike', 'Bike')}</div>
-  <h2>${list.length} ${list.length === 1 ? 'ride' : 'rides'} on ${fmtDay(date)}</h2>
+  </div><div class="results"><h2>${list.length} ${list.length === 1 ? 'ride' : 'rides'} on ${fmtDay(date)}</h2>
   ${list.length ? `<ul class="board">${list.map(r => {
-    const q = asked.find(x => x.rideId === r.id && live(x)), left = r.seats - r.taken, [t, half] = fmtTime(at(r, F.stop)).split(/\s/);
+    const q = asked.find(x => x.rideId === r.id && live(x)), left = r.seats - r.taken, here = STOPS[F.stop].name;
     const state = r.driver === user.uid ? '<span class="tag">Your ride</span>' : q ? statusTag(q.status) : left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : '<span class="tag no">Full</span>';
-    return `<li><a class="ride" href="#/ride/${r.id}"><span class="time">${t}<small>${half} ${out ? 'pickup' : 'drop'}</small></span>
-      <span><strong>${esc(r.driverName)}</strong><br><span class="soft">${kind(r)}, ${esc(r.model)}${r.further ? `<br>${furtherLabel(r.dir)} ${esc(r.further)}` : ''}</span></span>
-      <span class="right"><span class="cost">₹${r.cost}</span><br><span class="soft">${state}</span></span></a></li>`;
-  }).join('')}</ul>` : '<div class="empty"><p>No rides for this day and stop yet. Try another day or stop.</p><a class="btn plain" href="#/post">Offer a ride</a></div>'}`;
+    return `<li><a class="ride" href="#/ride/${r.id}">${leg(out ? at(r, F.stop) : start(r), out ? here : 'Adibatla', out ? arrives(r) : at(r, F.stop), out ? 'Adibatla' : here)}
+      <span class="right"><span class="cost">₹${r.cost}</span><span class="soft">${state}</span></span>
+      <span class="who">${avatar(r.driverName)}<span><strong>${esc(r.driverName)}</strong> ${rating(r.driver)}<br><span class="soft">${icon(r.vehicle)}${kind(r)}, ${esc(r.model)}${r.further ? `<br>${furtherLabel(r.dir)} ${esc(r.further)}` : ''}</span></span></span></a></li>`;
+  }).join('')}</ul>` : `<div class="empty">${icon('road')}<h3>No rides here yet</h3><p>Try another day or stop. If you drive this road, offer your empty seats and riders will see them here.</p><a class="btn" href="#/post">Offer a ride</a></div>`}</div></div>`;
 }
+const leg = (t1, a, t2, b) => `<span class="leg"><span><b>${fmtTime(t1)}</b> <span>${a}</span></span><span><b>${fmtTime(t2)}</b> <span>${b}</span></span></span>`;
 
 function ridePage(id) {
   const r = rideBy(id), back = '<a class="back" href="#/find">Back to rides</a>';
@@ -197,14 +229,14 @@ function ridePage(id) {
     <div class="field"><label for="rstop">${out ? 'Pick me up at' : 'Drop me at'}</label><select id="rstop">${STOPS.slice(0, LAST).map((s, i) => i < r.home ? '' : `<option value="${i}" ${i === stop ? 'selected' : ''}>${s.name}, ${fmtTime(at(r, i))}</option>`).join('')}</select></div>
     <button type="button" class="btn wide" data-act="request" data-id="${id}">Request a seat</button>`;
   let idx = STOPS.map((_, i) => i).slice(r.home); if (!out) idx.reverse();
-  return `${back}<h1>${from} to ${to}</h1><p>${fmtDay(start(r), { weekday: 'long', day: 'numeric', month: 'long' })}, with ${name}</p>
-  <div class="panel">${box}</div>
-  <div class="panel"><dl><dt>${kind(r)}</dt><dd>${esc(r.model)}</dd><dt>Seats</dt><dd>${left} of ${r.seats} left</dd>
+  return `${back}<h1>${from} to ${to}</h1><p>${fmtDay(start(r), { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+  <div class="cols"><div><div class="panel">${person(r.driver, r.driverName, mine ? '' : ' <span class="soft">Driver</span>')}</div><div class="panel">${box}</div>
+  ${mine ? '' : safety(r.driver, r.driverName, id)}</div>
+  <div><div class="panel"><dl><dt>${kind(r)}</dt><dd>${esc(r.model)}</dd><dt>Seats</dt><dd>${left} of ${r.seats} left</dd>
     ${r.vehicle === 'bike' ? `<dt>Helmet</dt><dd>${r.helmet ? 'Spare helmet provided' : 'Bring your own'}</dd>` : ''}
     ${r.further ? `<dt>${furtherLabel(r.dir)}</dt><dd>${esc(r.further)}<br><span class="soft">Not included in the ₹${r.cost}. Agree any extra petrol share before the trip.</span></dd>` : ''}
     ${r.note ? `<dt>Note</dt><dd>${esc(r.note)}</dd>` : ''}</dl></div>
-  <div class="panel"><h2>Stops and approximate times</h2><ol class="route">${idx.map(i => `<li class="${i === stop && !mine ? 'mine' : ''}"><span>${STOPS[i].name}</span><span>${fmtTime(at(r, i))}</span></li>`).join('')}</ol></div>
-  ${mine ? '' : safety(r.driver, r.driverName, id)}`;
+  <div class="panel"><h2>Stops and approximate times</h2><ol class="route">${idx.map(i => `<li class="${i === stop && !mine ? 'mine' : ''}"><span>${STOPS[i].name}</span><span>${fmtTime(at(r, i))}</span></li>`).join('')}</ol></div></div></div>`;
 }
 
 const WHY = { unsafe: 'Unsafe driving or riding', harassment: 'Harassment or rude behaviour', money: 'Asked for extra money', noshow: 'Did not turn up', fake: 'Fake profile' };
@@ -213,7 +245,7 @@ const safety = (who, name, rideId) => `<details class="panel"><summary>Report or
   <select id="why-${rideId}-${esc(who)}" name="why">${Object.entries(WHY).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
   <p class="soft">In an emergency, call 112. Reports go to the organiser and are not watched live.</p>
   <div class="actions"><button class="btn danger">Report and block</button><button type="button" class="btn plain" data-act="block" data-who="${esc(who)}">Block only</button></div></form></details>`;
-const chatLink = (k, label, cls = '') => { const n = unread(k); return `<a class="btn ${cls}" href="#/${k}">${label}${n ? ` <span class="tag new">${n} new</span>` : ''}</a>`; };
+const chatLink = (k, label, cls = '') => { const n = unread(k); return `<a class="btn ${cls}" href="#/${k}">${icon('chat')}${label}${n ? ` <span class="tag new">${n} new</span>` : ''}</a>`; };
 function contactBox(q) {
   if (start(q) < Date.now() - 47 * HOUR) return '';
   const driving = q.driver === user.uid, theirs = feed.get(`${driving ? 'rider' : 'driver'}/${q.id}`), mine = feed.get(`${driving ? 'driver' : 'rider'}/${q.id}`), name = esc(other(q)[1]);
@@ -221,19 +253,31 @@ function contactBox(q) {
     ${mine ? `<div class="share"><span class="soft">${mine.phone ? `${name} can see your number.` : `${name} can't see your number.`}</span><button type="button" class="linkish" data-act="share" data-id="${q.id}" data-on="${mine.phone ? '' : 1}">${mine.phone ? 'Hide my number' : 'Share my number'}</button></div>` : ''}`;
 }
 const lostLink = q => canLost(q) ? chatLink('lost/' + q.id, 'Lost something?', 'plain') : '';
+// Rating opens at the expected arrival and closes 14 days after the start, as in firestore.rules.
+function rateBox(q) {
+  const r = rideBy(q.rideId), id = q.id + (q.driver === user.uid ? '_d' : '_r'), sent = given.find(x => x.id === id), name = esc(other(q)[1]);
+  if (sent) return `<p class="rated">You gave ${name} ${icon('star')}${sent.stars}</p>`;
+  if (r?.status !== 'open' || new Date() < arrives(r) || Date.now() > +start(r) + 14 * 24 * HOUR) return '';
+  return `<form class="rate" data-form="rate" data-id="${q.id}" novalidate><fieldset><legend>How was the ride with ${name}?</legend><div class="stars">${[1, 2, 3, 4, 5].map(n => `<input type="radio" id="s${n}-${id}" name="stars" value="${n}"><label for="s${n}-${id}">${icon('star')}<span class="sr">${n} ${n === 1 ? 'star' : 'stars'}</span></label>`).join('')}</div></fieldset>
+    ${error}<button class="btn plain">Send rating</button><p class="soft">Only the average is shown, after 3 ratings.</p></form>`;
+}
+function safeLinks(q, r) {
+  if (!chatOn(r)) return '';
+  return `<div class="links"><button type="button" class="linkish" data-act="shareTrip" data-id="${q.id}">${icon('share')}Share trip with family</button>${Date.now() > +start(r) - HOUR / 2 ? `<a class="linkish" href="tel:112">${icon('shield')}Call 112</a>` : ''}</div>`;
+}
 function askedPanel(q) {
   const r = rideBy(q.rideId), s = statusOf(q), name = esc(q.driverName), soon = !gone(q);
   let body = '';
   if (s === 'pending') body = soon ? `<p>${name} hasn't answered yet.</p><button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Cancel request</button>` : `<p>${name} didn't answer before the ride left.</p>`;
-  if (s === 'accepted') body = contactBox(q) + `<div class="actions">${chatOn(r) ? chatLink('chat/' + q.rideId, 'Open chat') : ''}${lostLink(q)}${soon ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Give up my seat</button>` : ''}</div>`;
+  if (s === 'accepted') body = contactBox(q) + `<div class="actions">${chatOn(r) ? chatLink('chat/' + q.rideId, 'Open chat') : ''}${lostLink(q)}${soon ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Give up my seat</button>` : ''}</div>${safeLinks(q, r)}${rateBox(q)}`;
   return `<div class="panel"><div class="sign-row"><h3>${r ? `<a href="#/ride/${q.rideId}">To ${ends(r.dir)[1]} with ${name}</a>` : `Ride with ${name}`}</h3>${statusTag(s)}</div>
-    <p>${r ? `${fmtDay(start(q))}, ${fmtTime(at(r, q.stop))} at ${STOPS[q.stop].name}, ₹${r.cost}` : fmtDay(start(q))}</p>${body}</div>`;
+    <p class="when">${r ? `${fmtDay(start(q))}, ${fmtTime(at(r, q.stop))} at ${STOPS[q.stop].name}, ₹${r.cost}` : fmtDay(start(q))}</p>${body}</div>`;
 }
 function riderPanel(q, r) {
   const full = r.taken >= r.seats;
   const body = q.status === 'pending' ? `<div class="actions">${full ? '<p>No seats left.</p>' : `<button type="button" class="btn" data-act="accept" data-id="${q.id}">Accept</button>`}<button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Decline</button></div>`
-    : contactBox(q) + `<div class="actions">${lostLink(q)}${gone(r) ? '' : `<button type="button" class="btn danger" data-act="decline" data-id="${q.id}">Remove from ride</button>`}</div>`;
-  return `<div class="panel"><div class="sign-row"><h3>${esc(q.riderName)}</h3>${statusTag(q.status)}</div><p>${fmtTime(at(r, q.stop))} at ${STOPS[q.stop].name}</p>${body}</div>${safety(q.rider, q.riderName, q.rideId)}`;
+    : contactBox(q) + `<div class="actions">${lostLink(q)}${gone(r) ? '' : `<button type="button" class="btn danger" data-act="decline" data-id="${q.id}">Remove from ride</button>`}</div>${rateBox(q)}`;
+  return `<div class="panel"><div class="sign-row">${person(q.rider, q.riderName)}${statusTag(q.status)}</div><p>${fmtTime(at(r, q.stop))} at ${STOPS[q.stop].name}</p>${body}</div>${safety(q.rider, q.riderName, q.rideId)}`;
 }
 
 /* ---------- chats ---------- */
@@ -246,15 +290,21 @@ const chatBox = (k, driver) => `<div class="panel chat"><ul id="msgs" data-key="
   <form data-form="message" data-key="${k}" novalidate><label class="sr" for="msg">Message</label><div class="say"><input id="msg" name="text" type="text" maxlength="300" autocomplete="off" placeholder="Type a message"><button class="btn">Send</button></div>${error}</form></div>`;
 const toTrips = '<a class="back" href="#/trips">Back to My trips</a>';
 const closed = why => `${toTrips}<div class="empty"><h1>This chat is closed</h1><p>${why}</p></div>`;
+// Everyone else in a ride chat. A rider knows the driver, and other riders once they write.
+function peopleIn(id) {
+  const r = rideBy(id), people = new Map(shown('chat/' + id).map(m => [m.by, m.name]));
+  if (r.driver === user.uid) incoming.filter(q => q.rideId === id && q.status === 'accepted').forEach(q => people.set(q.rider, q.riderName)); else people.set(r.driver, r.driverName);
+  people.delete(user.uid);
+  return people;
+}
+const withNames = id => rideBy(id).driver === user.uid ? [...peopleIn(id).values()].map(esc).join(', ') : esc(rideBy(id).driverName);
+const reportAll = id => [...peopleIn(id)].map(([who, name]) => safety(who, name, id)).join('');
 function chatPage(id) {
   const r = rideBy(id), driving = r?.driver === user.uid, on = r && chatOn(r) && (driving ? r.taken > 0 : accepted().some(q => q.rideId === id && q.rider === user.uid));
   if (!on) return closed('Ride chats are for the driver and accepted riders, and close 1 hour after the expected arrival.');
-  const people = new Map(shown('chat/' + id).map(m => [m.by, m.name]));
-  if (driving) incoming.filter(q => q.rideId === id && q.status === 'accepted').forEach(q => people.set(q.rider, q.riderName)); else people.set(r.driver, r.driverName);
-  people.delete(user.uid);
-  return `${toTrips}<h1>Ride chat</h1><p>${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}, with ${driving ? [...people.values()].map(esc).join(', ') : esc(r.driverName)}</p>
+  return `${toTrips}<h1>Ride chat</h1><p>${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}, with <span id="with">${withNames(id)}</span></p>
     <p class="soft">${r.vehicle === 'car' ? 'The driver and everyone with a seat can read this. ' : ''}It closes at ${fmtTime(chatEnds(r))}. There are no phone alerts, so check back before you leave.</p>
-    ${chatBox('chat/' + id, r.driver)}${[...people].map(([who, name]) => safety(who, name, id)).join('')}`;
+    ${chatBox('chat/' + id, r.driver)}<div id="others">${reportAll(id)}</div>`;
 }
 function lostPage(id) {
   const q = accepted().find(x => x.id === id), r = q && rideBy(q.rideId);
@@ -271,41 +321,48 @@ function drawMessages() {
   const k = box.dataset.key, html = messages(k, box.dataset.driver);
   if (box.drawn !== html) { box.innerHTML = box.drawn = html; box.scrollTop = box.scrollHeight; } // leave the scroll alone otherwise
   markSeen(k);
+  const others = $('#others'), id = k.slice(5); // names can arrive after the page is drawn
+  if (!others || !rideBy(id)) return;
+  $('#with').innerHTML = withNames(id);
+  const list = reportAll(id);
+  if (others.drawn !== list && !$('details[open]', others)) others.innerHTML = others.drawn = list;
 }
+const nextWeek = r => new Date(+start(r) + 7 * 24 * HOUR);
+const canRepeat = r => nextWeek(r) > new Date() && +nextWeek(r) < Date.now() + 9 * 24 * HOUR && !myRides.some(x => x.status === 'open' && +start(x) === +nextWeek(r));
 function tripsPage() {
   const soonFirst = (a, b) => gone(a) - gone(b) || (gone(a) ? start(b) - start(a) : start(a) - start(b));
   const recent = x => start(x) > Date.now() - 14 * 24 * HOUR;
   const mine = myRides.filter(r => r.status === 'open' && recent(r)).sort(soonFirst), my = asked.filter(recent).sort(soonFirst);
   return `<h1>My trips</h1>
-  <section><h2>Seats you asked for</h2>${my.length ? my.map(askedPanel).join('') : '<div class="empty"><p>You haven\'t asked for a seat yet.</p><a class="btn" href="#/find">Find a ride</a></div>'}</section>
+  <div class="cols even"><section><h2>Seats you asked for</h2>${my.length ? my.map(askedPanel).join('') : '<div class="empty"><p>You haven\'t asked for a seat yet.</p><a class="btn" href="#/find">Find a ride</a></div>'}</section>
   <section><h2>Rides you offer</h2>${mine.length ? mine.map(r => {
     const reqs = incoming.filter(q => q.rideId === r.id && (q.status === 'accepted' || (q.status === 'pending' && !gone(r))));
-    return `<section><h3><a href="#/ride/${r.id}">${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}</a></h3><p class="soft">${kind(r)}, ${r.taken} of ${r.seats} seats taken, ₹${r.cost}</p>${r.taken > 0 && chatOn(r) ? `<p>${chatLink('chat/' + r.id, 'Open ride chat')}</p>` : ''}
+    return `<section class="mine"><h3><a href="#/ride/${r.id}">${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}</a></h3><p class="soft">${kind(r)}, ${r.taken} of ${r.seats} seats taken, ₹${r.cost}</p>${r.taken > 0 && chatOn(r) ? `<p>${chatLink('chat/' + r.id, 'Open ride chat')}</p>` : ''}
       ${reqs.map(q => riderPanel(q, r)).join('') || `<p>${gone(r) ? 'Nobody joined.' : 'No requests yet.'}</p>`}
-      ${gone(r) ? '' : `<div class="actions"><a class="btn plain" href="#/edit/${r.id}">Edit</a><button type="button" class="btn danger" data-act="cancelRide" data-id="${r.id}">Cancel ride</button></div>`}</section>`;
-  }).join('') : '<div class="empty"><p>You aren\'t offering any rides.</p><a class="btn plain" href="#/post">Offer a ride</a></div>'}</section>`;
+      ${gone(r) ? '' : `<div class="actions"><a class="btn plain" href="#/edit/${r.id}">Edit</a><button type="button" class="btn danger" data-act="cancelRide" data-id="${r.id}">Cancel ride</button></div>`}${canRepeat(r) ? `<p><button type="button" class="linkish" data-act="repeat" data-id="${r.id}">${icon('repeat')}Offer again on ${fmtDay(nextWeek(r))}</button></p>` : ''}</section>`;
+  }).join('') : '<div class="empty"><p>You aren\'t offering any rides.</p><a class="btn plain" href="#/post">Offer a ride</a></div>'}</section></div>`;
 }
 function postPage() {
-  return `<h1>Offer a ride</h1><p class="soft">Share a seat on a trip you are already making.</p>
+  return `<div class="slim"><h1>Offer a ride</h1><p class="soft">Share a seat on a trip you are already making.</p>
   <form class="panel" data-form="post" novalidate>
     <fieldset><legend>Going to</legend><div class="choice">${radio('dir', 'out', 'Adibatla', true)}${radio('dir', 'back', 'LB Nagar')}</div></fieldset>
     <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', true)}${radio('vehicle', 'bike', 'Bike')}</div></fieldset>
     ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
     <div class="two"><div class="field"><label for="p-home" id="l-home">You start at</label><select id="p-home" name="home">${stopOptions(profile.stop)}</select></div>${field('time', 'You leave at', 'time', 'value="08:30"')}</div>
     <fieldset><legend>Days</legend><div class="choice week">${week().map(d => radio('days', dayKey(d), `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`, false, 'checkbox')).join('')}</div></fieldset>
-    <div class="two"><div class="field" id="f-seats"><label for="seats">Free seats</label><select id="seats" name="seats"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div>${field('cost', 'Cost per seat (₹)', 'number', 'inputmode="numeric" min="0" step="1" value="50"')}</div>
+    <div class="two"><div class="field" id="f-seats"><label for="seats">Free seats</label><select id="seats" name="seats"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></div>${field('cost', 'Cost per seat (₹)', 'number', 'inputmode="numeric" min="0" step="1" value="50"')}</div>
     <p class="soft" id="h-cost"></p>
     <label class="check" id="f-helmet"><input type="checkbox" name="helmet"> <span>I carry a spare helmet</span></label>
     ${field('further', '<span id="l-further">Going further to</span> (optional)', 'text', `maxlength="60" placeholder="Dilsukhnagar, Koti" value="${esc('')}"`, 'The cost covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.')}
     ${field('note', 'Note (optional)', 'text', 'maxlength="120" placeholder="Where to meet"', 'All members can read this, so leave out your phone number.')}
-    ${error}<button class="btn wide">Offer this ride</button></form>`;
+    ${error}<button class="btn wide">Offer this ride</button></form></div>`;
 }
 function editPage(id) {
   const r = myRides.find(x => x.id === id);
   if (!r || r.status !== 'open' || gone(r)) return '<a class="back" href="#/trips">Back to My trips</a><div class="empty"><h1>This ride can\'t be edited</h1></div>';
   return `<a class="back" href="#/trips">Back to My trips</a><h1>Edit ride</h1><p>${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r.dir)[1]}, ₹${r.cost}</p>
   <form class="panel" data-form="edit" data-id="${id}" novalidate>${field('model', 'Colour and model', 'text', `maxlength="40" value="${esc(r.model)}"`)}
-    ${r.vehicle === 'car' ? `<div class="field"><label for="seats">Total seats offered</label><select id="seats" name="seats">${[1, 2, 3, 4].filter(n => n >= r.taken).map(n => `<option ${n === r.seats ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`
+    ${r.vehicle === 'car' ? `<div class="field"><label for="seats">Total seats offered</label><select id="seats" name="seats">${[1, 2, 3, 4, 5, 6].filter(n => n >= r.taken && (n <= 4 || r.cost <= MAX_COST.bigCar)).map(n => `<option ${n === r.seats ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`
       : `<label class="check"><input type="checkbox" name="helmet" ${r.helmet ? 'checked' : ''}> <span>I carry a spare helmet</span></label>`}
     ${r.home === 0 ? `${field('further', `${furtherLabel(r.dir)} (optional)`, 'text', `maxlength="60" placeholder="Dilsukhnagar, Koti" value="${esc(r.further)}"`, 'The cost covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.')}` : ''}
     ${field('note', 'Note (optional)', 'text', `maxlength="120" value="${esc(r.note)}"`)}
@@ -313,13 +370,15 @@ function editPage(id) {
     ${error}<button class="btn wide">Save changes</button></form>`;
 }
 const usesPassword = () => user.providerData.some(p => p.providerId === 'password');
-const accountPage = () => `<h1>Account</h1><p class="soft">${esc(user.email)}</p>${profileForm(profile, false)}
+const accountPage = () => `<h1 class="sr">Account</h1>
+  <div class="profile">${avatar(profile.name, true)}<div><h2>${esc(profile.name)}</h2><p>${rating(user.uid)}</p><p class="soft">${esc(user.email)}<br>Member since ${fmtDay(profile.createdAt?.toDate?.() ?? new Date(), { month: 'long', year: 'numeric' })}</p></div></div>
+  <div class="cols"><div><h2>Your details</h2>${profileForm(profile, false)}</div>
+  <div><section><h2>More</h2><div class="menu">${admin ? `<a href="#/stats">${icon('road')}Weekly count</a>` : ''}<a href="#/privacy">${icon('shield')}Privacy and safety</a><button type="button" data-act="signout">${icon('out')}Sign out</button></div></section>
   ${blocks.length ? `<section><h2>People you blocked</h2>${blocks.map(b => `<div class="panel sign-row"><span>${esc([...asked, ...incoming].flatMap(q => [[q.driver, q.driverName], [q.rider, q.riderName]]).find(x => x[0] === b.who)?.[1] || 'Member')}</span><button type="button" class="btn plain" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join('')}</section>` : ''}
-  <section class="actions">${admin ? '<a class="btn plain" href="#/stats">Weekly count</a>' : ''}<button type="button" class="btn plain" data-act="signout">Sign out</button></section>
   <details class="panel"><summary>Delete my account</summary><form data-form="delete" novalidate>
     <p>This cancels your upcoming rides and seats, then deletes your profile, rides and requests. It can't be undone.</p>
     ${usesPassword() ? field('delpass', 'Your password', 'password', 'autocomplete="current-password"') : '<p>Google will ask you to confirm it\'s you.</p>'}
-    ${error}<button class="btn danger">Delete my account</button></form></details>`;
+    ${error}<button class="btn danger">Delete my account</button></form></details></div></div>`;
 
 /* ---------- weekly count, organisers only ---------- */
 // Weeks run Monday to Sunday in India time, and a ride counts in the week it runs.
@@ -354,10 +413,10 @@ function statsPage() {
 }
 const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? 'find' : ''}">Back</a><h1>Privacy and safety</h1>
   <p>This is a small trial for people who already travel between LB Nagar and Adibatla. It is not a taxi service and is not connected to any employer.</p>
-  <h2>What we store</h2><ul><li>Your email, name, mobile number, optional UPI ID and usual stop</li><li>Rides you offer and seats you ask for</li><li>Chat messages, people you block, and reports you send</li></ul>
-  <h2>Who can see it</h2><ul><li><strong>All signed-in members:</strong> your name and the details of rides you offer.</li><li><strong>A driver and a rider they accept:</strong> the rider sees the driver's UPI ID. Each sees the other's mobile number only if its owner taps Share my number. The app hides both again two days after the ride, or if the seat is cancelled. Someone may still have saved them.</li><li><strong>Ride chat:</strong> the driver and every accepted rider on that ride, including messages sent before they joined. It closes 1 hour after the expected arrival.</li><li><strong>Lost item chat:</strong> only that rider and driver, until 2 days after the ride started.</li><li><strong>The organiser:</strong> can see stored data, including chats, to run the trial and look into reports. If you report a lost item, we may call or email you about it.</li></ul>
+  <h2>What we store</h2><ul><li>Your email, name, mobile number, optional UPI ID and usual stop</li><li>Rides you offer and seats you ask for</li><li>Chat messages, ratings, people you block, and reports you send</li></ul>
+  <h2>Who can see it</h2><ul><li><strong>All signed-in members:</strong> your name, your average rating and the details of rides you offer.</li><li><strong>A driver and a rider they accept:</strong> the rider sees the driver's UPI ID. Each sees the other's mobile number only if its owner taps Share my number. The app hides both again two days after the ride, or if the seat is cancelled. Someone may still have saved them.</li><li><strong>Ride chat:</strong> the driver and every accepted rider on that ride, including messages sent before they joined. It closes 1 hour after the expected arrival.</li><li><strong>Lost item chat:</strong> only that rider and driver, until 2 days after the ride started.</li><li><strong>The organiser:</strong> can see stored data, including chats, to run the trial and look into reports. If you report a lost item, we may call or email you about it.</li></ul>
   <p>Data is stored with Google Firebase, with the database in Mumbai. We don't sell it or use it for ads.</p>
-  <h2>Deleting your data</h2><p>Open Account, then Delete my account. This removes your login, profile, rides, requests, messages and block list. Until then, closed chats are hidden from members but stay stored. Reports are kept so the organiser can act on them.</p>
+  <h2>Deleting your data</h2><p>Open Account, then Delete my account. This removes your login, profile, rides, requests, messages and block list. Until then, closed chats are hidden from members but stay stored. Ratings you gave others stay, without your name. Reports are kept so the organiser can act on them.</p>
   <h2>Stay safe</h2><ul><li>We check email addresses, not identity, driving licences or insurance. Check these yourself.</li><li>Match the vehicle and the person before you get in, and tell someone your trip.</li><li>Always wear a helmet on a bike and a seat belt in a car.</li><li>Pay only your share of the cost, and never share an OTP or UPI PIN.</li><li>In an emergency, call 112.</li></ul>
   <h2>Contact us</h2><p><a href="https://docs.google.com/forms/d/e/1FAIpQLSf5XH9nvq8C1sdfW0qli-xMZK4OIeT_RVnFNqsGV2Gc1DRPIA/viewform?usp=pp_url&amp;entry.1445519483=Question+or+problem:+" target="_blank" rel="noopener">Send a message with our Google Form</a>. Write it in the box that starts with "Question or problem". The form also asks a few short questions about your travel.</p><p>For a reply, add your WhatsApp number at the end of the form. Only the organiser sees it.</p></div>`;
 
@@ -377,7 +436,7 @@ function render(moved) {
   else if (!profile) html = `<h1>Set up your profile</h1>${profileForm({}, true)}<button type="button" class="linkish" data-act="signout">Sign out</button>`;
   else html = PAGES[page](...args);
   $('#app').innerHTML = html; drawn = signedUp && name !== 'privacy' ? page : '';
-  $('.tabs').hidden = !signedUp;
+  $('.tabs').hidden = !signedUp; document.body.dataset.page = name === 'privacy' ? 'privacy' : drawn || (ready && !user ? 'welcome' : 'setup');
   const tab = { ride: 'find', edit: 'trips', chat: 'trips', lost: 'trips', stats: 'account' }[page] || page;
   document.querySelectorAll('.tabs a').forEach(a => signedUp && name !== 'privacy' && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   drawMessages(); badge();
@@ -390,7 +449,7 @@ function refresh() {
   syncFeeds();
   const k = $('#msgs')?.dataset.key;
   if (k && feeds.has(k)) { drawMessages(); badge(); return; }
-  if (['post', 'edit', 'account'].includes(drawn) || $('#app details[open]') || document.activeElement?.id === 'rstop') {
+  if (['post', 'edit', 'account'].includes(drawn) || $('#app details[open]') || $('#app .stars input:checked') || document.activeElement?.id === 'rstop') {
     badge(); return;
   }
   render();
@@ -400,7 +459,8 @@ function syncPost(f) {
   $('#f-seats').hidden = bike; $('#f-helmet').hidden = !bike;
   $('#l-home').textContent = back ? 'You finish at' : 'You start at';
   $('#l-further').textContent = furtherLabel(f.dir.value);
-  $('#h-cost').textContent = `Up to ₹${MAX_COST[f.vehicle.value]} for a ${f.vehicle.value}, so it stays cost sharing.`;
+  const big = !bike && +f.seats.value > 4;
+  $('#h-cost').textContent = `Up to ₹${maxCost(f.vehicle.value, +f.seats.value)} for a ${big ? 'car with 5 or 6 free seats' : f.vehicle.value}, so it stays cost sharing.`;
 }
 let timer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 4000); }
@@ -481,7 +541,7 @@ async function deleteAccount(password) {
   for (const q of await mine('requests', 'driver')) await wipe(q);
   for (const r of rides) { await clear(D.collection(r.ref, 'messages')); await D.deleteDoc(r.ref); }
   for (const b of await mine('blocks', 'by')) await D.deleteDoc(b.ref);
-  await D.deleteDoc(ref('users', user.uid));
+  const last = D.writeBatch(db); last.delete(ref('users', user.uid)); last.delete(ref('scores', user.uid)); await last.commit();
   await A.deleteUser(user);
 }
 
@@ -514,6 +574,17 @@ const slow = {
     await D.setDoc(D.doc(reqRef(q.id), 'private', driving ? 'driver' : 'rider'), driving ? { phone, upi: profile.upi } : { phone });
     toast(d.on ? `${other(q)[1]} can now see your number` : 'Your number is hidden');
   },
+  async shareTrip(d) {
+    const q = asked.find(x => x.id === d.id), r = rideBy(q.rideId), out = r.dir === 'out', stop = STOPS[q.stop].name;
+    const text = `I'm on a shared ride to ${ends(r.dir)[1]} on ${fmtDay(start(r))}. ${out ? `Pickup at ${stop}, ${fmtTime(at(r, q.stop))}. Reaching Adibatla` : `Leaving Adibatla at ${fmtTime(start(r))}. Reaching ${stop}`} about ${fmtTime(out ? arrives(r) : at(r, q.stop))}. Driver: ${r.driverName}. ${kind(r)}: ${r.model}.`;
+    if (navigator.share) await navigator.share({ text }).catch(e => { if (e.name !== 'AbortError') throw e; });
+    else { await navigator.clipboard.writeText(text); toast('Trip details copied. Paste them in a message.'); }
+  },
+  async repeat(d) {
+    const { model, dir, vehicle, home, seats, cost, helmet, note, further = '', ...r } = myRides.find(x => x.id === d.id), when = nextWeek(r);
+    await D.setDoc(D.doc(col('rides')), { driver: user.uid, driverName: profile.name, dir, vehicle, model, home, startsAt: D.Timestamp.fromDate(when), seats, taken: 0, cost: Math.min(cost, maxCost(vehicle, seats)), helmet, note, further, status: 'open', createdAt: now() });
+    toast(`Offered again for ${fmtDay(when)}`);
+  },
   async decline(d) { await settle(incoming.find(q => q.id === d.id), 'declined', -1); toast('Done'); },
   async cancelRide(d) { if (confirm('Cancel this ride? Everyone who asked for a seat will see that it is cancelled.')) { await cancelRide(d.id); toast('Ride cancelled'); } },
   async block(d) { await block(d.who); render(true); toast('Blocked'); },
@@ -527,7 +598,8 @@ document.addEventListener('change', e => {
   if (e.target.id === 'fstop') { F.stop = +e.target.value; render(); }
   const f = e.target.closest('[data-form=post]'); if (!f) return;
   if (e.target.name === 'dir') f.time.value = f.dir.value === 'back' ? '18:00' : '08:30';
-  if (e.target.name === 'vehicle') f.cost.value = f.vehicle.value === 'bike' ? 30 : 50;
+  if (e.target.name === 'vehicle') f.cost.value = f.vehicle.value === 'bike' ? 30 : maxCost('car', +f.seats.value);
+  if (e.target.name === 'seats') f.cost.value = Math.min(f.cost.value, maxCost(f.vehicle.value, +f.seats.value));
   syncPost(f);
 });
 
@@ -550,7 +622,7 @@ const forms = {
     if (isNew) { await loadProfile(); go('#/find'); toast(`Welcome, ${name}`); } else { profile = p; toast('Saved'); }
   },
   async post(f, v) {
-    const days = new FormData(f).getAll('days'), cost = Number(v.cost), max = MAX_COST[v.vehicle], bike = v.vehicle === 'bike';
+    const days = new FormData(f).getAll('days'), cost = Number(v.cost), max = maxCost(v.vehicle, +v.seats), bike = v.vehicle === 'bike';
     need(v.model.trim(), 'Add the colour and model so riders can spot you.', f.model);
     need(v.time, 'Add the time you leave.', f.time);
     need(days.length, 'Pick at least one day.', $('[name=days]', f));
@@ -576,6 +648,17 @@ const forms = {
     const box = f.elements.text; box.value = ''; box.focus();
     try { await D.addDoc(type === 'chat' ? D.collection(db, 'rides', id, 'messages') : D.collection(db, 'requests', id, 'lost'), { by: user.uid, name: profile.name, text, createdAt: now() }); }
     catch (e) { box.value ||= text; throw e; }
+  },
+  // The rating and the member's running total are saved together, or not at all.
+  async rate(f, v) {
+    need(v.stars, 'Pick 1 to 5 stars.', $('input', f));
+    const q = accepted().find(x => x.id === f.dataset.id), [to, name] = other(q), id = q.id + (q.driver === user.uid ? '_d' : '_r'), stars = +v.stars;
+    await D.runTransaction(db, async t => {
+      const old = (await t.get(ref('scores', to))).data() || { sum: 0, count: 0 };
+      t.set(ref('ratings', id), { request: q.id, by: user.uid, to, stars, createdAt: now() });
+      t.set(ref('scores', to), { sum: old.sum + stars, count: old.count + 1, last: id });
+    });
+    scores.delete(to); f.reset(); render(); toast(`Thanks. You rated ${name}`);
   },
   async lost(f, v) {
     need(v.note.trim(), 'Say what you lost or found.', f.elements.note);

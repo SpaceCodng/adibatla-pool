@@ -8,7 +8,7 @@ rules_version = '2';
 //   adult true, createdAt (immutable)
 // rides/{rideId}                   members can read; no phone or email here
 //   driver uid, driverName, dir out|back, vehicle car|bike, model 1-40, home 0-6,
-//   startsAt, seats 1-4 (bike 1), taken 0..seats, cost 0-50 (bike 0-40),
+//   startsAt, seats 1-6 (bike 1), taken 0..seats, cost 0-50 (bike 0-40, 5-6 seats 0-35),
 //   further 0-60 (optional: place beyond LB Nagar),
 //   helmet bool, note 0-120, status open|cancelled, createdAt
 //   Only model, seats, note, helmet and further can be edited after posting.
@@ -22,6 +22,10 @@ rules_version = '2';
 //   ride chat: the driver and accepted riders, until 1 hour after the expected arrival
 // requests/{id}/lost/{id}          same fields; lost items, that rider and driver only,
 //   from the expected arrival until 2 days after the ride started
+// ratings/{requestId_r|d}          request, by, to, stars 1-5, createdAt; _r by the rider, _d by the driver
+//   after the ride, once each, never changed; only the person who gave it can read it
+// scores/{uid}                     members read; sum, count, last (rating id)
+//   moves only together with a new rating in the same write
 // blocks/{byUid_whoUid}            by, who, createdAt; only the blocker can read
 // admins/{uid}                     organisers; added only by hand in the Firebase console
 // reports/{id}                     create only; the organiser reads them in the console
@@ -83,13 +87,15 @@ service cloud.firestore {
         && text(d.get('further', ''), 0, 60)
         && whole(d.home, 0, 6)
         // Early rides could cost up to 70, so they must stay editable. New cars: see create.
-        && ((d.vehicle == 'car' && whole(d.seats, 1, 4) && whole(d.cost, 0, 70))
+        && ((d.vehicle == 'car' && whole(d.seats, 1, 6) && whole(d.cost, 0, 70))
           || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, 40)))
         && whole(d.taken, 0, d.seats)
         && d.helmet is bool
         && d.status in ['open', 'cancelled']
         && d.startsAt is timestamp && d.createdAt is timestamp;
     }
+    // More seats, lower share, so a full big car still only covers its petrol.
+    function fairCost(d) { return d.cost <= (d.seats > 4 ? 35 : 50); }
     function isValidRequest(d) {
       return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
         && d.keys().hasAll(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
@@ -123,7 +129,7 @@ service cloud.firestore {
       allow create: if isMember() && isValidRide(next())
         && next().driver == uid() && next().driverName == me().name
         && next().taken == 0 && next().status == 'open'
-        && next().cost <= 50
+        && fairCost(next())
         && next().createdAt == request.time
         && next().startsAt > request.time
         && next().startsAt < request.time + duration.value(9, 'd');
@@ -131,7 +137,8 @@ service cloud.firestore {
       allow update: if isMember() && isValidRide(next()) && (
         (resource.data.driver == uid() && (
           // Edit details. Time, cost and direction stay fixed for people who already asked.
-          (resource.data.status == 'open' && changesOnly(['model', 'seats', 'note', 'helmet', 'further']))
+          (resource.data.status == 'open' && changesOnly(['model', 'seats', 'note', 'helmet', 'further'])
+            && (next().seats <= 4 || fairCost(next())))
           || (resource.data.status == 'open' && next().status == 'cancelled' && changesOnly(['status']))
           // Accepting or removing a rider moves the seat count by one.
           || (changesOnly(['taken']) && math.abs(next().taken - resource.data.taken) == 1)
@@ -256,6 +263,43 @@ service cloud.firestore {
             && next().keys().hasOnly(['phone', 'upi']) && next().phone in ['', me().phone] && next().upi == me().upi)
         );
         allow delete: if isAuthenticated() && uid() in [before().rider, before().driver];
+      }
+    }
+
+    // ---------- Ratings ----------
+    match /ratings/{ratingId} {
+      allow read: if isAuthenticated() && resource.data.by == uid();
+      allow create: if isMember() && isValidRating(next());
+
+      function isValidRating(d) {
+        let req = get(requestDoc(d.request)).data;
+        let ride = get(rideDoc(req.rideId)).data;
+        return d.keys().hasOnly(['request', 'by', 'to', 'stars', 'createdAt'])
+          && d.keys().hasAll(['request', 'by', 'to', 'stars', 'createdAt'])
+          && d.by == uid() && whole(d.stars, 1, 5) && d.createdAt == request.time
+          && ((uid() == req.rider && d.to == req.driver && ratingId == d.request + '_r')
+            || (uid() == req.driver && d.to == req.rider && ratingId == d.request + '_d'))
+          && req.status == 'accepted' && ride.status == 'open'
+          && request.time > arrival(ride)
+          && request.time < ride.startsAt + duration.value(14, 'd')
+          && getAfter(/databases/$(database)/documents/scores/$(d.to)).data.last == ratingId;
+      }
+    }
+    match /scores/{userId} {
+      allow read: if isMember();
+      allow create: if isMember() && countsRating(next(), 0, 0);
+      allow update: if isMember() && next().last != resource.data.last
+        && countsRating(next(), resource.data.sum, resource.data.count);
+      // Only together with the profile, when an account is deleted.
+      allow delete: if isOwner(userId) && !existsAfter(userDoc(userId));
+
+      // The rating it points to must be new, for this person, and written by the caller right now.
+      function countsRating(d, sum, count) {
+        let path = /databases/$(database)/documents/ratings/$(d.last);
+        let rating = getAfter(path).data;
+        return d.keys().hasOnly(['sum', 'count', 'last'])
+          && !exists(path) && rating.to == userId && rating.by == uid()
+          && d.sum == sum + rating.stars && d.count == count + 1;
       }
     }
 

@@ -53,8 +53,10 @@ test('posting rides', async () => {
   const d = db('dan');
   await ok(setDoc(doc(d, 'rides/new'), ride()));
   await ok(setDoc(doc(d, 'rides/far'), ride({ dir: 'back', further: 'Koti' })));
+  await ok(setDoc(doc(d, 'rides/big'), ride({ seats: 6, cost: 35 })));
+  await no(updateDoc(doc(d, 'rides/new'), { seats: 5 })); await ok(updateDoc(doc(d, 'rides/big'), { seats: 5 }));
   await ok(setDoc(doc(d, 'rides/bike'), ride({ vehicle: 'bike', seats: 1, cost: 40 })));
-  for (const bad of [{ driver: 'rita' }, { driverName: 'Someone else' }, { cost: 51 }, { further: 'x'.repeat(61) }, { further: 5 }, { cost: -1 }, { cost: '50' }, { vehicle: 'bike', seats: 2, cost: 30 }, { vehicle: 'bike', seats: 1, cost: 41 }, { seats: 9 }, { taken: 1 }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 30) }, { note: 'x'.repeat(121) }, { createdAt: inHours(-9) }, { extra: 1 }, { status: 'cancelled' }]) await no(setDoc(doc(d, 'rides/bad'), ride(bad)));
+  for (const bad of [{ driver: 'rita' }, { driverName: 'Someone else' }, { cost: 51 }, { further: 'x'.repeat(61) }, { further: 5 }, { cost: -1 }, { cost: '50' }, { vehicle: 'bike', seats: 2, cost: 30 }, { vehicle: 'bike', seats: 1, cost: 41 }, { seats: 7 }, { seats: 5, cost: 36 }, { seats: 6 }, { taken: 1 }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 30) }, { note: 'x'.repeat(121) }, { createdAt: inHours(-9) }, { extra: 1 }, { status: 'cancelled' }]) await no(setDoc(doc(d, 'rides/bad'), ride(bad)));
 });
 test('only the driver edits, and only safe fields', async () => {
   const r = doc(db('dan'), 'rides/r');
@@ -210,6 +212,39 @@ test('account deletion can clear chats', async () => {
   const dan = db('dan'); await updateDoc(doc(dan, 'rides/r'), { status: 'cancelled' });
   for (const m of (await ok(getDocs(collection(dan, CHAT)))).docs) await ok(deleteDoc(m.ref));
   await ok(getDocs(collection(dan, 'requests/r_rob/lost')));
+});
+test('ratings: both ways, once, only after a shared ride, and the score cannot be faked', async () => {
+  const rate = (by, to, end, stars = 4, score = { sum: stars, count: 1 }, x = {}) => { const d = db(by), id = 'r_rita_' + end, b = writeBatch(d);
+    b.set(doc(d, 'ratings', id), { request: 'r_rita', by, to, stars, createdAt: now(), ...x }); if (score) b.set(doc(d, 'scores', to), { last: id, ...score }); return b.commit(); };
+  await rideWas(40); await no(rate('rita', 'dan', 'r'));
+  await rideWas(60);
+  for (const stars of [0, 6, 4.5, '5']) await no(rate('rita', 'dan', 'r', stars));
+  await no(rate('rita', 'dan', 'r', 4, null)); await no(rate('rita', 'dan', 'r', 4, { sum: 5, count: 1 })); await no(rate('rita', 'dan', 'r', 4, { sum: 4, count: 2 }));
+  await no(rate('rita', 'rita', 'r')); await no(rate('rita', 'rob', 'r')); await no(rate('rita', 'dan', 'd')); await no(rate('eve', 'dan', 'r')); await no(rate('rob', 'dan', 'r'));
+  await no(rate('rita', 'dan', 'r', 4, undefined, { extra: 1 }));
+  await no(setDoc(doc(db('dan'), 'scores/dan'), { sum: 500, count: 100, last: 'x' }));
+  await ok(rate('rita', 'dan', 'r')); await ok(rate('dan', 'rita', 'd', 5));
+  await no(rate('rita', 'dan', 'r', 1, { sum: 5, count: 2 })); await no(updateDoc(doc(db('rita'), 'ratings/r_rita_r'), { stars: 1 })); await no(deleteDoc(doc(db('rita'), 'ratings/r_rita_r')));
+  await no(updateDoc(doc(db('dan'), 'scores/dan'), { sum: 5 })); await no(deleteDoc(doc(db('dan'), 'scores/dan')));
+  { const d = db('rob'), b = writeBatch(d); b.set(doc(d, 'ratings/r_rob_r'), { request: 'r_rob', by: 'rob', to: 'dan', stars: 5, createdAt: now() }); b.set(doc(d, 'scores/dan'), { sum: 9, count: 2, last: 'r_rob_r' }); await ok(b.commit()); }
+  await ok(getDoc(doc(db('eve'), 'scores/dan'))); await no(getDoc(doc(env.unauthenticatedContext().firestore(), 'scores/dan')));
+  await no(getDoc(doc(db('dan'), 'ratings/r_rita_r'))); await ok(getDocs(query(collection(db('rita'), 'ratings'), where('by', '==', 'rita')))); await no(getDocs(collection(db('dan'), 'ratings')));
+  const d = db('dan'), b = writeBatch(d); b.delete(doc(d, 'users/dan')); b.delete(doc(d, 'scores/dan')); await ok(b.commit());
+});
+test('ratings close after two weeks', async () => {
+  await rideWas(15 * 24 * 60); const d = db('rita'), b = writeBatch(d);
+  b.set(doc(d, 'ratings/r_rita_r'), { request: 'r_rita', by: 'rita', to: 'dan', stars: 5, createdAt: now() }); b.set(doc(d, 'scores/dan'), { sum: 5, count: 1, last: 'r_rita_r' }); await no(b.commit());
+});
+test('a full 6-seat car: seven people share one chat', async () => {
+  const names = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'];
+  await seed(async d => { for (const u of names) await setDoc(doc(d, 'users', u), user(u, { phone: '9000000009' })); await setDoc(doc(d, 'rides/r'), ride({ seats: 6, cost: 35 })); });
+  const askAs = u => { const d = db(u), b = writeBatch(d); b.set(R(d, u), req(u)); b.set(doc(R(d, u), 'private/rider'), { phone: '' }); return b.commit(); };
+  for (const u of names) await ok(askAs(u));
+  for (let i = 0; i < 6; i++) await ok(accept(names[i], i + 1));
+  await no(accept('a7', 7));
+  for (const u of ['dan', ...names.slice(0, 6)]) await ok(say(u, CHAT));
+  for (const u of ['dan', ...names.slice(0, 6)]) assert.equal((await read(u, CHAT)).size, 7);
+  await no(read('a7', CHAT)); await no(say('a7', CHAT));
 });
 test('reports can be sent but never read', async () => {
   const send = (x = {}) => setDoc(doc(collection(db('rita'), 'reports')), { by: 'rita', who: 'dan', rideId: 'r', why: 'unsafe', createdAt: now(), ...x });

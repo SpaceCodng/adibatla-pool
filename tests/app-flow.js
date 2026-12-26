@@ -49,7 +49,7 @@ export default async function flow() {
     await join('driver', { name: 'Dana <b>Driver', phone: '+91 90000 00001', upi: 'dana@upi' });
     ck('sign up, confirm email, profile', true);
     await nav('#/post'); send('post'); await wait('model error', () => text().includes('Add the colour'));
-    fill({ model: 'Grey Swift', cost: '500', seats: '1' }); const days = $$('[name=days]'); pick('days', days[1].value); pick('days', days[2].value);
+    fill({ model: 'Grey Swift', seats: '6' }); ck('six seats lower the price to 35', $('[name=cost]').value === '35' && $('#h-cost').innerText.includes('₹35')); fill({ cost: '36' }); const days = $$('[name=days]'); pick('days', days[1].value); pick('days', days[2].value); send('post'); await wait('big car limit', () => $('.error').innerText.includes('₹35')); fill({ seats: '1' }); fill({ cost: '500' });
     send('post'); await wait('cost error', () => text().includes('₹0 to ₹50')); ck('cost limit', true);
     fill({ cost: '51' }); send('post'); await wait('₹51 refused', () => $('.error').innerText.includes('₹50'));
     fill({ cost: '45', home: '2', further: 'Koti <i>stand' }); send('post'); await wait('further needs LB Nagar', () => $('.error').innerText.includes('LB Nagar Metro')); ck('further place needs LB Nagar', true);
@@ -62,7 +62,7 @@ export default async function flow() {
     ck('no weekly count link for members', (await nav('#/account'), !$('a[href="#/stats"]')));
     await nav('#/stats'); ck('weekly count is closed to members', text().includes('Only the organiser') && !$('.counts')); await nav('#/find');
     if (!text().includes('to\nAdibatla')) await click('#swap');
-    await wait('rides listed', () => text().includes('Dana <b>Driver')); ck('rider sees the ride, names shown as plain text', !$('#app b'));
+    await wait('rides listed', () => text().includes('Dana <b>Driver')); ck('rider sees the ride, names shown as plain text', !$('.who strong b'));
     ck('further place shows in the list as plain text', text().includes('Coming from Koti <i>stand') && !$('#app i'));
     ck('edit shows for riders', text().includes('Red i20'));
     const ride = $('.board a.ride').getAttribute('href').split('/').pop();
@@ -87,14 +87,16 @@ export default async function flow() {
     await click('a[href^="#/chat/"]'); await wait('empty chat', () => text().includes('No messages yet')); send('message'); await wait('empty refused', () => $('.chat .error').innerText.includes('Type a message'));
     fill({ text: 'At pillar 12 <img src=x onerror=window.pwn=1>' }); send('message'); await wait('sent', () => $$('#msgs li.me').length === 1); ck('chat message shows as plain text', $('#msgs').innerText.includes('<img src=x') && !window.pwn && $('#msg').value === ''); await signOut();
     await signIn('rider'); await wait('unread badge', () => $('#badge').innerText === '1'); await nav('#/trips'); await wait('unread on card', () => text().includes('1 new')); ck('rider sees an unread count', true);
-    await click('a[href^="#/chat/"]'); await wait('message', () => $('#msgs')?.innerText.includes('At pillar 12')); ck('driver is labelled, badge clears', $('#msgs').innerText.includes('(driver)') && $('#badge').hidden);
+    await click('a[href^="#/chat/"]'); await wait('message', () => $('#msgs')?.innerText.includes('At pillar 12')); ck('chat page names the other people', !!$('#with').innerText.trim() && $$('#others details').length > 0); ck('driver is labelled, badge clears', $('#msgs').innerText.includes('(driver)') && $('#badge').hidden);
     $('#msg').value = 'half typed'; await setTimeCheck(); fill({ text: 'Coming' }); send('message'); await wait('reply', () => $$('#msgs li.me').length === 1); await signOut();
 
     const was = await shift(ride, new Date(Date.now() - 60 * 6e4).toISOString());
     await signIn('rider'); await nav('#/trips'); await wait('lost link', () => $('a[href^="#/lost/"]')); ck('after arrival, chat and lost item both show', !!$('a[href^="#/chat/"]'));
     await click('a[href^="#/lost/"]'); await wait('lost chat', () => text().includes('Private chat with Dana')); fill({ text: 'I left a blue bag' }); send('message'); await wait('lost sent', () => $$('#msgs li.me').length === 1);
-    $('#app details').open = true; send('lost'); await wait('details needed', () => $('[data-form=lost] .error').innerText); fill({ note: 'Blue bag' }); send('lost'); await wait('told us', () => $('#toast').innerText.includes('Sent to the organiser')); ck('lost item chat and report', !text().includes('People you blocked')); await signOut();
-    await signIn('driver'); await nav('#/trips'); await wait('driver lost link', () => $('a[href^="#/lost/"]')); await click('a[href^="#/lost/"]'); await wait('lost message', () => $('#msgs')?.innerText.includes('blue bag')); ck('driver reads the lost item message', true); await signOut();
+    $('#app details').open = true; send('lost'); await wait('details needed', () => $('[data-form=lost] .error').innerText); fill({ note: 'Blue bag' }); send('lost'); await wait('told us', () => $('#toast').innerText.includes('Sent to the organiser')); ck('lost item chat and report', !text().includes('People you blocked'));
+    await nav('#/trips'); await wait('rating form', () => $('[data-form=rate]')); send('rate'); await wait('stars needed', () => $('[data-form=rate] .error').innerText); pick('stars', 4); send('rate'); await wait('rated', () => text().includes('You gave Dana')); ck('rider rates the driver once', !$('[data-form=rate]')); await signOut();
+    await signIn('driver'); await nav('#/trips'); await wait('driver lost link', () => $('a[href^="#/lost/"]')); await click('a[href^="#/lost/"]'); await wait('lost message', () => $('#msgs')?.innerText.includes('blue bag')); ck('driver reads the lost item message', true);
+    await nav('#/trips'); await wait('driver rating form', () => $('[data-form=rate]')); pick('stars', 5); send('rate'); await wait('rated back', () => text().includes('You gave Riya Rider')); ck('driver rates the rider', true); await signOut();
     await shift(ride, new Date(Date.now() - 120 * 6e4).toISOString());
     await signIn('rider'); await nav('#/chat/' + ride); await wait('closed', () => text().includes('This chat is closed')); await nav('#/trips'); await wait('lost still open', () => $('a[href^="#/lost/"]')); ck('ride chat closes, lost item stays', !$('a[href^="#/chat/"]')); await signOut();
     await shift(ride, was); await signIn('driver'); await nav('#/trips'); await wait('ride back', () => $(`[data-act=cancelRide][data-id="${ride}"]`));
@@ -107,11 +109,12 @@ export default async function flow() {
     $('#app details').open = true; fill({ delpass: 'wrong-password' }); send('delete'); await wait('wrong password', () => text().includes('password is wrong')); ck('delete needs the right password', true);
     fill({ delpass: PASS }); send('delete'); await wait('deleted', () => $('[data-form=signin]'));
     fill({ email: mail('rider'), password: PASS }); send('signin'); await wait('cannot sign in', () => text().includes('Email or password is wrong')); ck('deleted account cannot sign in', true);
-    await signIn('driver'); await nav('#/account'); $('#app details').open = true; fill({ delpass: PASS }); send('delete'); await wait('driver deleted', () => $('[data-form=signin]')); ck('driver account with rides deletes', true);
+    await signIn('driver'); await nav('#/trips'); await wait('repeat', () => $('[data-act=repeat]')); const had = $$('[data-act=cancelRide]').length; await click('[data-act=repeat]'); await wait('repeated', () => $$('[data-act=cancelRide]').length === had + 1); ck('offer again next week', true);
+    await nav('#/account'); ck('score stays hidden until 3 ratings', $('.profile').innerText.includes('New member')); $('#app details').open = true; fill({ delpass: PASS }); send('delete'); await wait('driver deleted', () => $('[data-form=signin]')); ck('driver account with rides deletes', true);
     const admin = c => fetch(`http://127.0.0.1:8080/v1/projects/demo-pool/databases/(default)/documents/${c}`, { headers: { Authorization: 'Bearer owner' } }).then(r => r.json());
     const deep = async c => (await (await fetch(DB.slice(0, -1) + ':runQuery', { method: 'POST', ...boss, body: JSON.stringify({ structuredQuery: { from: [{ collectionId: c, allDescendants: true }] } }) })).json()).filter(x => x.document).length;
     const chats = [await deep('messages'), await deep('lost'), await deep('private')]; ck(`no chats or numbers left behind (${chats})`, chats.every(n => n === 0));
-    const left = await Promise.all(['users', 'rides', 'requests', 'blocks'].map(async c => (await admin(c)).documents?.length || 0));
+    const left = await Promise.all(['users', 'rides', 'requests', 'blocks', 'scores'].map(async c => (await admin(c)).documents?.length || 0));
     ck(`nothing left behind (${left})`, left.every(n => n === 0));
   } catch (e) { log.push('STOPPED ' + e.message); }
   return log.join('\n');
