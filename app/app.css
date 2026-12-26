@@ -261,8 +261,6 @@ section.mine.first { margin: 0 0 22px; } #live > .panel { margin: 0 0 22px; } #l
 #map .leaflet-tooltip { font-size: 12px; padding: 2px 6px; color: var(--ink); }
 
 /* ---------- All Hyderabad ---------- */
-.areas { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 14px; padding: 4px; border-radius: 12px; background: var(--tint); }
-.areas .chip { border-color: transparent; background: none; font-weight: 650; padding-inline: 8px; } .areas .chip[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .picker { position: relative; }
 .picker input { width: 100%; min-height: 46px; border: 0; border-radius: 8px; background: #fff; color: var(--ink); padding: 0 12px; font: 16px/1.3 var(--body); }
 .picker ul { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none; max-height: min(300px, 42vh); overflow-y: auto; border: 1px solid var(--edge); border-radius: 10px; background: #fff; color: var(--ink); box-shadow: 0 8px 24px rgb(18 33 26 / .18); }
@@ -270,4 +268,11 @@ section.mine.first { margin: 0 0 22px; } #live > .panel { margin: 0 0 22px; } #l
 .picker .near { justify-self: start; display: inline-flex; align-items: center; gap: 4px; } .sign .near { color: #fff; }
 .panel .fromto { margin-bottom: 18px; } .panel .picker label { font-weight: 650; font-size: 15px; } .panel .picker input { border: 1px solid var(--edge); }
 #cityfound h2 { margin-top: 18px; } #cityfound .filters { margin-top: 10px; }
-h1 + .areas { margin-top: 14px; }
+/* The toggle between the two sections: a yellow thumb slides under the chosen one. */
+#areas { background: var(--sign); padding: 10px 16px 12px; }
+#areas > div { position: relative; display: grid; grid-template-columns: 1fr 1fr; max-width: 420px; margin: 0 auto; padding: 4px; border-radius: 999px; background: var(--sign-deep); }
+#areas > div::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: var(--yellow); transition: transform .22s ease-out; }
+#areas[data-on=city] > div::before { transform: translateX(100%); }
+#areas button { position: relative; min-height: 44px; padding: 0 6px; border: 0; border-radius: 999px; background: none; color: #fff; font: 650 15px/1.2 var(--body); cursor: pointer; transition: color .22s; }
+#areas button[aria-pressed="true"] { color: var(--ink); } #areas button:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+@media (prefers-reduced-motion: reduce) { #areas > div::before, #areas button { transition: none; } }

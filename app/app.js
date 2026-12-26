@@ -81,7 +81,11 @@ function onCityWay(r, a, b) {
     && cityMin(r.from, a) + cityMin(a, b) + cityMin(b, r.to) <= whole * 1.2 + 8
     && straight(r.from, a) + straight(a, b) + straight(b, r.to) < direct * 1.6 + 4.9;
 }
-const areaTabs = () => `<div class="areas" role="group" aria-label="Where are you travelling?">${chip('area', 'road', area === 'road', 'LB Nagar – Adibatla')}${chip('area', 'city', area === 'city', 'All Hyderabad')}</div>`;
+// The toggle sits outside the page, so it slides instead of being redrawn.
+function drawToggle(on) {
+  $('#areas').hidden = !on; $('#areas').dataset.on = area;
+  for (const k of ['road', 'city']) $(`#c-area-${k}`).setAttribute('aria-pressed', area === k);
+}
 
 // A search box for places. It keeps the chosen place in C or, on the ride page, in its own data-val.
 const plain = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -134,7 +138,7 @@ document.addEventListener('keydown', e => {
 });
 
 function cityFind() {
-  return `<div class="find"><div class="search">${areaTabs()}<div class="sign"><div><h1><span class="to">Anywhere in Hyderabad</span></h1>${cityPickers('Pick me up at', 'Drop me at')}</div></div></div>
+  return `<div class="find"><div class="search"><div class="sign"><div><h1><span class="to">Anywhere in Hyderabad</span></h1>${cityPickers('Pick me up at', 'Drop me at')}</div></div></div>
   <div class="results" id="cityfound">${cityResults()}</div></div>`;
 }
 function cityResults() {
@@ -164,7 +168,7 @@ function cityAskBox(r) {
 const askCost = (r, a, b) => covers(r, a, b) ? `<strong>₹${fare(r, a, b)}</strong> cost share, paid straight to ${esc(r.driverName)}.` : 'Those two places don\'t fit this trip. Choose a drop further along the way.';
 
 function cityPost() {
-  return `<div class="slim"><h1>Offer a ride</h1>${areaTabs()}<p class="soft">Share a seat on a trip you are already making, anywhere in Hyderabad. Leaving in the next 30 minutes? <a href="#/now">Use Ride now</a>.</p>
+  return `<div class="slim"><h1>Offer a ride</h1><p class="soft">Share a seat on a trip you are already making, anywhere in Hyderabad. Leaving in the next 30 minutes? <a href="#/now">Use Ride now</a>.</p>
   <form class="panel" data-form="postCity" novalidate>${cityPickers('You start at', 'You are going to')}
     <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', true)}${radio('vehicle', 'bike', 'Bike')}</div></fieldset>
     ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
@@ -358,7 +362,7 @@ function findPage() {
   const list = pool.filter(r => dayKey(start(r)) === day).sort((a, b) => at(a, F.stop) - at(b, F.stop));
   const [from, to] = ends(F), out = F.dir === 'out', date = days[keys.indexOf(day)];
   const drivers = rides.filter(r => isNow(r) && !isCity(r) && !gone(r) && !isBlocked(r.driver)).length, riders = wanted.filter(w => !isCity(w) && fresh(w) && !isBlocked(w.id)).length;
-  return `${areaTabs()}<a class="golive" href="#/now">${icon('bolt')}<span><strong>Going right now?</strong> ${drivers || riders ? `${drivers} ${drivers === 1 ? 'driver' : 'drivers'} and ${riders} ${riders === 1 ? 'rider' : 'riders'} live` : 'Any two stops on this road'}</span></a>
+  return `<a class="golive" href="#/now">${icon('bolt')}<span><strong>Going right now?</strong> ${drivers || riders ? `${drivers} ${drivers === 1 ? 'driver' : 'drivers'} and ${riders} ${riders === 1 ? 'rider' : 'riders'} live` : 'Any two stops on this road'}</span></a>
   <div class="find"><div class="search"><div class="sign"><div>
     <div class="sign-row"><h1><span class="from">${from} to</span><span class="to">${to}</span></h1><button type="button" class="swap" id="swap" data-act="swap">${icon('swap')}Swap</button></div>
     <div class="stop-pick"><label for="fstop">${out ? 'Pick me up at' : 'Drop me at'}</label><select id="fstop">${stopOptions(F.stop)}</select></div></div></div>
@@ -748,7 +752,7 @@ const nowKey = () => [area, N.mode, myNow()?.id, myWant()?.id, onTrip()?.id].joi
 
 function nowPage() {
   const drive = N.mode === 'drive', busy = drive ? myNow() : onTrip() || myWant(), f = N.form();
-  return `<div class="find" id="now" data-key="${nowKey()}"><div class="search">${busy ? '' : areaTabs()}<div class="sign"><div><h1><span class="to">Ride now</span></h1>
+  return `<div class="find" id="now" data-key="${nowKey()}"><div class="search"><div class="sign"><div><h1><span class="to">Ride now</span></h1>
     <div class="modes" role="group" aria-label="What do you need?">${chip('nowMode', 'ride', !drive, 'I need a ride')}${chip('nowMode', 'drive', drive, 'I\'m driving')}</div>
     ${busy ? '' : area === 'city' ? cityPickers(drive ? 'Starting at' : 'Pick me up at', drive ? 'Going to' : 'Drop me at') : `<div class="fromto"><div class="stop-pick"><label for="n-from">${drive ? 'Starting at' : 'Pick me up at'}</label><select id="n-from">${allStops(N.from)}</select></div>
     <div class="stop-pick"><label for="n-to">${drive ? 'Going to' : 'Drop me at'}</label><select id="n-to">${allStops(N.to)}</select></div>
@@ -814,7 +818,7 @@ function tidyNow() {
 
 function postPage() {
   if (area === 'city') return cityPost();
-  return `<div class="slim"><h1>Offer a ride</h1>${areaTabs()}<p class="soft">Share a seat on a trip you are already making. Leaving in the next 30 minutes? <a href="#/now">Use Ride now</a>.</p>
+  return `<div class="slim"><h1>Offer a ride</h1><p class="soft">Share a seat on a trip you are already making. Leaving in the next 30 minutes? <a href="#/now">Use Ride now</a>.</p>
   <form class="panel" data-form="post" novalidate>
     <fieldset><legend>Going to</legend><div class="choice">${radio('dir', 'out', 'Adibatla', true)}${radio('dir', 'back', 'LB Nagar')}</div></fieldset>
     <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', true)}${radio('vehicle', 'bike', 'Bike')}</div></fieldset>
@@ -907,7 +911,7 @@ function render(moved) {
   else if (!profile) html = `<h1>Set up your profile</h1>${profileForm({}, true)}<button type="button" class="linkish" data-act="signout">Sign out</button>`;
   else html = PAGES[page](...args);
   $('#app').innerHTML = html; drawn = signedUp && name !== 'privacy' ? page : '';
-  $('.tabs').hidden = !signedUp; document.body.dataset.page = name === 'privacy' ? 'privacy' : drawn || (ready && !user ? 'welcome' : 'setup');
+  drawToggle(['now', 'find', 'post'].includes(drawn)); $('.tabs').hidden = !signedUp; document.body.dataset.page = name === 'privacy' ? 'privacy' : drawn || (ready && !user ? 'welcome' : 'setup');
   const tab = { ride: 'find', edit: 'trips', chat: 'trips', live: 'trips', lost: 'trips', stats: 'account' }[page] || page;
   document.querySelectorAll('.tabs a').forEach(a => signedUp && name !== 'privacy' && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (map && !map.box.isConnected) { map.close(); map = null; }
