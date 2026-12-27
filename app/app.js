@@ -76,8 +76,8 @@ const fives = n => Math.ceil(n / 5) * 5;
 // The most a seat can cost for a city trip. firestore.rules checks the straight-line part.
 function cityMax(vehicle, seats, from, to) {
   if (from == null || to == null || from === to) return 0;
-  const rate = vehicle === 'bike' ? 2.2 : seats > 4 ? 1.9 : 2.7;
-  return Math.max(10, Math.min(120, fives(cityKm(from, to) * rate), Math.floor((10 + straight(from, to) * 1.5 * rate) / 5) * 5));
+  const rate = vehicle === 'bike' ? 2.8 : seats > 4 ? 2.3 : 3.3; // rupees a km
+  return Math.max(15, Math.min(140, fives(cityKm(from, to) * rate), Math.floor((15 + straight(from, to) * 1.5 * rate) / 5) * 5));
 }
 // A rider fits if picking them up and dropping them adds only a little to the driver's trip.
 function onCityWay(r, a, b) {
@@ -136,10 +136,30 @@ const GEO = 'https://photon.komoot.io/';
 let hits = [], lookup = 0;
 const placeName = p => p.name || [p.housenumber, p.street].filter(Boolean).join(' ') || p.locality || p.district || '';
 const placeSub = p => [...new Set([p.street, p.locality, p.district, p.city])].filter(x => x && x !== placeName(p)).slice(0, 2).join(', ');
-const geo = async path => (await (await fetch(GEO + path, { signal: AbortSignal.timeout(7000), referrerPolicy: 'origin' })).json()).features;
+const answers = new Map(); // what the search already answered, so going back a letter asks nothing
+async function geo(path) {
+  for (let go = 0; !answers.has(path); go++) {
+    try {
+      const r = await fetch(GEO + path, { signal: AbortSignal.timeout(5000 + go * 3000), referrerPolicy: 'origin' });
+      if (!r.ok) throw Error('Search answered ' + r.status);
+      answers.set(path, (await r.json()).features);
+    } catch (e) { if (go) throw e; await new Promise(ok => setTimeout(ok, 600)); } // phones drop a request now and then: try once more
+  }
+  return answers.get(path);
+}
+// Our own list of well-known names. Loaded when a place box is first used; works when the online search does not.
+let marks = null, marksAsked = null;
+const loadMarks = () => marksAsked ??= import('./landmarks.js?v=1').then(m => marks = m.LANDMARKS.split('\n').map(l => { const [name, lat, lng] = l.split('|'); return { name, key: plain(name), at: [+lat, +lng] }; })).catch(e => { marksAsked = null; console.error(e); });
+function known(text) {
+  const k = plain(text), word = ' ' + text.trim().toLowerCase(); if (!marks || k.length < 3) return [];
+  return marks.map(m => [m.key === k ? 0 : m.key.startsWith(k) ? 1 : (' ' + m.name.toLowerCase()).includes(word) ? 2 : m.key.includes(k) ? 3 : 9, m]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0]).slice(0, 5)
+    .map(([, m]) => ({ name: m.name, sub: 'Near ' + PLACES[near(m.at)[0][0]][0], at: m.at }));
+}
+const merge = lists => lists.flat().filter((h, i, all) => all.findIndex(x => plain(x.name) === plain(h.name) && gap(x.at, h.at) < 1.2) === i).slice(0, 7);
 function lookUp(input) {
-  const words = input.value.trim(), mine = ++lookup; hits = [];
+  const words = input.value.trim(), mine = ++lookup, own = hits = known(words);
   if (plain(words).length < 3) return;
+  if (!marks) loadMarks().then(() => { if (mine === lookup && !hits.length && input.isConnected && !input.nextElementSibling.hidden) { hits = known(words); openList(input); } });
   setTimeout(async () => {
     if (mine !== lookup) return;
     let state = 'none';
@@ -148,15 +168,15 @@ function lookUp(input) {
       const list = (await geo(`api/?${new URLSearchParams({ q: words, limit: 8, lang: 'en', lat: 17.42, lon: 78.45, bbox: '78,17.1,78.9,17.75' })}`)).map(f => ({ name: placeName(f.properties), sub: placeSub(f.properties), at: [+f.geometry.coordinates[1].toFixed(5), +f.geometry.coordinates[0].toFixed(5)] }))
         .filter(h => { const k = plain(h.name + h.sub); return h.name && !seen.has(k) && seen.add(k); });
       if (mine !== lookup) return;
-      hits = list.slice(0, 6);
-    } catch (e) { console.error(e); state = 'failed'; }
+      hits = merge([own.length ? own : known(words), list]);
+    } catch (e) { console.error(e); state = 'failed'; if (mine === lookup) hits = known(words); }
     if (mine === lookup && input.isConnected && document.activeElement === input || LOCAL && mine === lookup && input.isConnected) openList(input, false, state);
   }, 350);
 }
 function openList(input, all, state = 'busy') {
   const list = $(`#${input.id}-list`), found = search(all ? '' : input.value), extra = all ? [] : hits, typing = !all && plain(input.value).length >= 3;
   if (!all && extra.length) found.splice(4); // leave room for buildings
-  const last = state === 'failed' ? 'Building search is not working right now. Tap the map to drop a pin.' : typing && state === 'busy' ? 'Searching buildings and streets…' : !found.length && !extra.length ? typing ? 'No such place found. Tap the map to drop a pin there.' : 'Type 3 letters or more.' : '';
+  const last = state === 'failed' ? `${found.length || extra.length ? 'The wider search did not answer.' : 'The search did not answer. Check your internet, or tap the map to drop a pin.'} <button type="button" class="linkish" data-act="searchAgain">Search again</button>` : typing && state === 'busy' ? 'Searching buildings and streets…' : !found.length && !extra.length ? typing ? 'No such place found. Tap the map to drop a pin there.' : 'Type 3 letters or more.' : '';
   list.innerHTML = found.map((i, n) => `<li id="${input.id}-${i}" role="option" data-place="${i}" aria-selected="${!n && !all}">${esc(PLACES[i][0])}</li>`).join('')
     + extra.map((h, n) => `<li id="${input.id}-h${n}" role="option" data-hit="${n}" aria-selected="${!n && !found.length}">${esc(h.name)}${h.sub ? `<small>${esc(h.sub)}</small>` : ''}</li>`).join('') + (last ? `<li class="soft">${last}</li>` : '');
   list.hidden = false; input.setAttribute('aria-expanded', 'true');
@@ -184,11 +204,12 @@ function setPin(k, pin, quiet) {
 async function dropPin(k, at) {
   const pin = { at: at.map(n => +n.toFixed(5)), name: 'Pin on the map' };
   if (!setPin(k, pin, true)) return;
+  const call = name => { pin.name = name; for (const s of ['from', 'to']) if (P[s] === pin && $('#c-' + s)) $('#c-' + s).value = name; };
+  loadMarks().then(() => { const m = marks?.map(m => [gap(m.at, at), m.name]).sort((a, b) => a[0] - b[0])[0]; if (m?.[0] < .6 && pin.name === 'Pin on the map') call('Near ' + m[1]); });
   try {
     const p = (await geo(`reverse?lat=${pin.at[0]}&lon=${pin.at[1]}&lang=en`))[0]?.properties, name = p && placeName(p);
     if (!name) return;
-    pin.name = [name, placeSub(p).split(', ')[0]].filter(Boolean).join(', ');
-    for (const s of ['from', 'to']) if (P[s] === pin && $('#c-' + s)) $('#c-' + s).value = pin.name;
+    call([name, placeSub(p).split(', ')[0]].filter(Boolean).join(', '));
   } catch (e) { console.error(e); }
 }
 // Shows the result of a new choice without redrawing what is being typed.
@@ -198,7 +219,7 @@ function cityChanged(quiet) {
   if (drawn === 'now') { drawLive(); if ($('#n-cost')) $('#n-cost').textContent = nowCost(); }
   const f = $('[data-form=postCity]'); if (f) syncCity(f, true);
 }
-document.addEventListener('focusin', e => { if (e.target.matches('.picker input')) { e.target.select(); openList(e.target, true); } });
+document.addEventListener('focusin', e => { if (e.target.matches('.picker input')) { loadMarks(); e.target.select(); openList(e.target, true); } });
 document.addEventListener('input', e => { if (e.target.matches('.picker input')) { C[sideOf(e.target)] = P[sideOf(e.target)] = null; lookUp(e.target); openList(e.target); } });
 document.addEventListener('focusout', e => {
   const input = e.target; if (!input.matches('.picker input')) return;
@@ -1256,6 +1277,7 @@ async function deleteAccount(password) {
 }
 
 const acts = {
+  searchAgain(d, el) { const input = $('input', el.closest('.picker')); input.focus(); lookUp(input); openList(input); },
   recount() { stats = null; render(); },
   mode() { joining = !joining; render(); },
   swap() { F.dir = F.dir === 'out' ? 'back' : 'out'; F.date = null; render(); },
@@ -1376,7 +1398,7 @@ const slow = {
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  if (acts[b.dataset.act]) acts[b.dataset.act](b.dataset); else run(b, () => slow[b.dataset.act](b.dataset));
+  if (acts[b.dataset.act]) acts[b.dataset.act](b.dataset, b); else run(b, () => slow[b.dataset.act](b.dataset));
 });
 document.addEventListener('change', e => {
   if (e.target.matches('.come')) { P.come = e.target.checked; if (drawn === 'find') $('#cityfound').innerHTML = cityResults(); if (drawn === 'now') drawLive(); }
@@ -1396,6 +1418,8 @@ document.addEventListener('change', e => {
   syncPost(f);
 });
 
+// A message about a mistake goes away as soon as something in that form changes.
+for (const type of ['input', 'change']) document.addEventListener(type, e => { const box = e.target.closest?.('form')?.querySelector('.error'); if (box) box.textContent = ''; });
 const need = (ok, msg, el) => { if (!ok) { el?.focus(); throw new Say(msg); } };
 const forms = {
   async signin(f, v) { await A.signInWithEmailAndPassword(auth, v.email.trim(), v.password); },

@@ -390,10 +390,10 @@ const cityAsk = (uid, x) => { const d = db(uid), b = writeBatch(d); b.set(R(d, u
 
 test('city: posting rides, with cost capped by distance', async () => {
   const p = (x, uid = 'dan') => setDoc(doc(db(uid), 'rides/new' + Math.random()), city(x));
-  await ok(p()); await ok(p({ startsAt: Timestamp.now() })); await ok(p({ vehicle: 'bike', seats: 1, cost: 55 })); await ok(p({ from: 25, to: 63, mins: 15, cost: 15 })); await ok(p({ seats: 6, cost: 45 }));
-  for (const bad of [{ cost: 121 }, { cost: 95 }, { from: 25, to: 63, mins: 15, cost: 40 }, { vehicle: 'bike', seats: 1, cost: 80 }, { seats: 6, cost: 80 }, { mins: 241 }, { from: 25, to: 63, mins: 90, cost: 15 }, { mins: '56' }, { from: 116 }, { to: 63 }, { to: -1 }, { area: 'moon' }, { further: 'Koti' }, { dir: 'back' }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 10) }, { driver: 'rita' }, { taken: 1 }]) await no(p(bad));
+  await ok(p()); await ok(p({ cost: 85 })); await ok(p({ startsAt: Timestamp.now() })); await ok(p({ vehicle: 'bike', seats: 1, cost: 70 })); await ok(p({ from: 25, to: 63, mins: 15, cost: 15 })); await ok(p({ seats: 6, cost: 45 }));
+  for (const bad of [{ cost: 141 }, { cost: 125 }, { from: 25, to: 63, mins: 15, cost: 40 }, { vehicle: 'bike', seats: 1, cost: 110 }, { seats: 6, cost: 95 }, { mins: 241 }, { from: 25, to: 63, mins: 90, cost: 15 }, { mins: '56' }, { from: 116 }, { to: 63 }, { to: -1 }, { area: 'moon' }, { further: 'Koti' }, { dir: 'back' }, { startsAt: inHours(-1) }, { startsAt: inHours(24 * 10) }, { driver: 'rita' }, { taken: 1 }]) await no(p(bad));
   const { mins: _, ...noMins } = city(); await no(setDoc(doc(db('dan'), 'rides/x'), noMins)); await no(setDoc(doc(db('dan'), 'rides/x'), ride({ mins: 20 })));
-  await cityUp(); await no(updateDoc(doc(db('dan'), 'rides/r'), { cost: 60 })); await no(updateDoc(doc(db('dan'), 'rides/r'), { to: 32 })); await cityUp({ cost: 85 }); await no(updateDoc(doc(db('dan'), 'rides/r'), { seats: 6 }));
+  await cityUp(); await no(updateDoc(doc(db('dan'), 'rides/r'), { cost: 60 })); await no(updateDoc(doc(db('dan'), 'rides/r'), { to: 32 })); await cityUp({ cost: 95 }); await no(updateDoc(doc(db('dan'), 'rides/r'), { seats: 6 }));
 });
 test('city: riders ask only for a trip on the way', async () => {
   await cityUp(); await no(cityAsk('rita', { drop: 36 })); await no(cityAsk('rita', { stop: 94 })); await no(cityAsk('rita', { stop: 42, drop: 63 })); await no(cityAsk('rita', { drop: 25 })); await no(cityAsk('rita', { drop: 116 }));

@@ -94,9 +94,9 @@ service cloud.firestore {
       let x = (int(p[a * 10 + 5:a * 10 + 10]) - int(p[b * 10 + 5:b * 10 + 10])) * 0.1061;
       return math.sqrt(y * y + x * x);
     }
-    // Cost per seat grows with distance, so a ride only covers its petrol. app.js uses the same sum.
+    // Cost per seat grows with distance, so a ride only shares its running cost. app.js uses the same sum.
     function cityCost(d) {
-      return d.cost <= 120 && d.cost <= 10 + straight(d.from, d.to) * 1.5 * (d.vehicle == 'bike' ? 2.2 : d.seats > 4 ? 1.9 : 2.7);
+      return d.cost <= 140 && d.cost <= 15 + straight(d.from, d.to) * 1.5 * (d.vehicle == 'bike' ? 2.8 : d.seats > 4 ? 2.3 : 3.3);
     }
     // Expected arrival. Planned rides always run between a home stop and Adibatla.
     function arrival(ride) {
@@ -149,8 +149,8 @@ service cloud.firestore {
         && text(d.get('further', ''), 0, 60)
         && whole(d.home, 0, 6)
         // Early rides could cost up to 70, so they must stay editable. New cars: see create.
-        && ((d.vehicle == 'car' && whole(d.seats, 1, 6) && whole(d.cost, 0, isCity(d) ? 120 : 70))
-          || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, isCity(d) ? 120 : 40)))
+        && ((d.vehicle == 'car' && whole(d.seats, 1, 6) && whole(d.cost, 0, isCity(d) ? 140 : 70))
+          || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, isCity(d) ? 140 : 40)))
         && whole(d.taken, 0, d.seats)
         && d.helmet is bool
         && d.status in ['open', 'cancelled']

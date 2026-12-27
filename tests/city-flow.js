@@ -19,7 +19,7 @@ export default async function flow() {
   const mode = m => click(`#c-nowMode-${m}`);
   // A made-up building instead of the real search service.
   const real = window.fetch; window.fetch = (u, o) => !String(u).includes('photon') ? real(u, o) : Promise.resolve(new Response(JSON.stringify({ features: /blue|reverse/i.test(u) ? [{ properties: { name: /reverse/.test(u) ? 'Pin Street' : 'Blue <i>Towers', district: 'Test Colony' }, geometry: { coordinates: [78.429, 17.3985] } }] : [] })));
-  window.confirm = () => true; localStorage.removeItem('area');
+  const fake = window.fetch; window.confirm = () => true; localStorage.removeItem('area');
   try {
     await wait('page', () => $('[data-form=signin]') || !$('.tabs').hidden); if (!$('.tabs').hidden) await signOut();
     ck('welcome page covers the city and the road', text().replace(/\s+/g, ' ').includes(PLACES.length + ' pickup places') && text().includes('LB Nagar to Adibatla has its own section'));
@@ -28,8 +28,10 @@ export default async function flow() {
     await signIn('driver', '#/post'); if (!$('[data-form=post]') && !$('[data-form=postCity]')) throw Error('no form'); await click('#c-area-road'); ck('the Adibatla form is still there', !!$('[data-form=post] [name=dir]')); await click('#c-area-city'); const f = () => $('[data-form=postCity]');
     f().requestSubmit(); await wait('places needed', () => $('.error').innerText.includes('where you start')); ck('needs places from the list', true);
     ck('search finds other spellings', type('to', 'hitech')[0].innerText === 'HITEC City Metro' && type('to', 'punjagutta')[0].innerText === 'Panjagutta Metro'); type('to', 'zzz'); await wait('search ends', () => $('#c-to-list').innerText.includes('No such place')); ck('says when a place is missing', true);
-    place('from', 'lb nagar'); place('to', 'hitec'); ck('cost follows the distance', f().cost.value === '70' && $('#h-cost').innerText.includes('25 km')); change(f().elements.seats, '6'); ck('lower share for a big car', f().cost.value === '50'); change(f().elements.seats, '3');
-    f().cost.value = '90'; change($('#model'), 'Grey <i>Swift'); const days = $$('[name=days]'); change(days[1]); change(days[2]); f().requestSubmit(); await wait('cost cap', () => $('.error').innerText.includes('₹70')); ck('cannot charge more than the cap', true);
+    place('from', 'lb nagar'); place('to', 'hitec'); ck('cost follows the distance', f().cost.value === '85' && $('#h-cost').innerText.includes('25 km')); change(f().elements.seats, '6'); ck('lower share for a big car', f().cost.value === '60'); change(f().elements.seats, '3');
+    f().cost.value = '95'; change($('#model'), 'Grey <i>Swift'); const days = $$('[name=days]'); change(days[1]); change(days[2]); f().requestSubmit(); await wait('cost cap', () => $('.error').innerText.includes('₹85')); f().cost.value = '65'; fire(f().cost, 'input'); ck('cannot charge more than the cap, and the message clears', !$('.error').innerText);
+    window.fetch = (u, o) => String(u).includes('photon') ? Promise.reject(Error('offline')) : real(u, o); type('to', 'assembly'); await wait('own list', () => $$('#c-to-list [data-hit]').some(x => x.innerText.includes('Assembly'))); ck('landmarks are found without the online search', true);
+    type('to', 'qqzzq'); await wait('failed search', () => $('#c-to-list [data-act=searchAgain]')); window.fetch = fake; $('#c-to-list [data-act=searchAgain]').click(); await wait('second try', () => $('#c-to-list').innerText.includes('No such place')); ck('search again works', true); place('to', 'hitec'); f().cost.value = '65';
     f().cost.value = '65'; f().requestSubmit(); await wait('my trips', () => $$('section.mine').filter(x => x.innerText.includes('LB Nagar Metro to HITEC City Metro')).length === 2); ck('two city rides offered', !$('#app i')); await signOut();
 
     // 2. The rider finds it, for part of the way.
