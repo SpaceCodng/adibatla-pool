@@ -1,6 +1,8 @@
 // The live trip page as two made-up people with a pretend GPS, against the local test tools only.
 // Run node tests/seed.mjs first, open /app/ on 127.0.0.1, then in the console:
 //   (await import('/tests/trip-flow.js')).default()
+import { STOP_AT } from '/app/road.js?v=1';
+const PICK = STOP_AT[2];
 export default async function flow() {
   if (location.hostname !== '127.0.0.1') throw Error('Local test copy only');
   const log = [], $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], text = () => $('#app').innerText;
@@ -14,6 +16,10 @@ export default async function flow() {
   const v = x => typeof x === 'boolean' ? { booleanValue: x } : x instanceof Date ? { timestampValue: x.toISOString() } : Number.isInteger(x) ? { integerValue: x } : typeof x === 'number' ? { doubleValue: x } : { stringValue: x };
   const put = (p, o, only) => fetch(DB + p + (only ? '?' + Object.keys(o).map(k => 'updateMask.fieldPaths=' + k).join('&') : ''), { method: 'PATCH', ...boss, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, v(x)])) }) });
   const has = p => fetch(DB + p, boss).then(r => r.ok);
+  // Pretend phone: counts what would be felt and heard
+  let buzz = 0, beeps = 0; Object.defineProperty(navigator, 'vibrate', { configurable: true, value: p => { if (Array.isArray(p)) buzz++; return true; } });
+  const start = OscillatorNode.prototype.start; OscillatorNode.prototype.start = function (t) { beeps++; return start.call(this, t); }; dispatchEvent(new Event('pointerup'));
+  const near = () => $('#toast').innerText.includes('Dana is near');
   // Pretend GPS
   let here = { latitude: 17.34957, longitude: 78.548 }, watcher = null;
   const at = (lat, lng) => { here = { latitude: lat, longitude: lng }; watcher?.({ coords: here }); };
@@ -33,8 +39,11 @@ export default async function flow() {
     await nav('#/chat/t1'); await wait('chat', () => $('#calls a[href^="tel:"]')); ck('call button is at the top of the chat', $('#calls').getBoundingClientRect().top < $('#msgs').getBoundingClientRect().top);
 
     // The driver's position arrives while the rider's page is open.
-    await nav('#/live/t1'); await put('rides/t1/live/driver', { lat: 17.34957, lng: 78.548, at: new Date() }); await wait('car', () => $('.carpin')); await wait('eta', () => text().includes('in about 11 min')); ck('rider sees the car and minutes to pickup', true);
-    await put('rides/t1/live/driver', { lat: 17.33, lng: 78.5535, at: new Date() }); await wait('closer', () => /in about [01] min|now\./.test($('#trip p').innerText)); ck('time drops as the driver gets closer', true);
+    await nav('#/live/t1'); await put('rides/t1/live/driver', { lat: 17.34957, lng: 78.548, at: new Date() }); await wait('car', () => $('.carpin')); await wait('eta', () => text().includes('in about 11 min')); ck('rider sees the car and minutes to pickup', true); ck('no near alert while the driver is far', !near() && !buzz);
+    await put('rides/t1/live/driver', { lat: PICK[0] + .0055, lng: PICK[1], at: new Date() }); await new Promise(r => setTimeout(r, 500)); ck('still none at 600 metres', !near() && !buzz);
+    await nav('#/find'); await put('rides/t1/live/driver', { lat: PICK[0] + .004, lng: PICK[1], at: new Date() }); await wait('near alert', near); ck('near alert at 450 metres, on any page', buzz === 1); await new Promise(r => setTimeout(r, 300)); log.push(`${beeps || !navigator.userActivation?.hasBeenActive ? 'ok   ' : 'FAIL '}near alert plays a sound${beeps ? '' : ' (not checked: the browser needs a real tap first)'}`);
+    await nav('#/live/t1'); await wait('near title', () => $('#trip h2').innerText === 'Dana is near your pickup');
+    await put('rides/t1/live/driver', { lat: 17.33, lng: 78.5535, at: new Date() }); await wait('closer', () => /in about [01] min|now\./.test($('#trip p').innerText)); ck('time drops as the driver gets closer', true); ck('near alert comes only once', buzz === 1);
     await put('rides/t1/live/driver', { lat: 17.33, lng: 78.5535, at: new Date(Date.now() - 5 * 6e4) }); await wait('old', () => text().includes('Last location was 5 min ago')); ck('an old position is not shown as live', !$('.carpin') && text().includes('planned time'));
     await put(q, { step: 'coming' }, true); await wait('toast', () => $('#toast').innerText.includes('Dana is on the way')); ck('rider is told the driver is on the way', $('#trip h2').innerText.includes('on the way')); await fetch(DB + 'rides/t1/live/driver', { method: 'DELETE', ...boss }); await signOut();
 
@@ -51,5 +60,6 @@ export default async function flow() {
     await signIn('rider', '#/live/t1'); await wait('reached', () => text().includes('You have reached Injapur')); ck('rider sees reached, share and UPI, no code', text().includes('Pay ₹15 straight to Dana. UPI ID: dana@example') && !$('.otp')); await signOut();
     await signIn('omar', '#/live/t1'); await wait('closed', () => text().includes('This trip is closed')); ck('others cannot open the trip', !$('#map')); await signOut();
   } catch (e) { log.push('STOPPED ' + e.message); }
+  OscillatorNode.prototype.start = start;
   return log.join('\n');
 }

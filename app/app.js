@@ -353,7 +353,7 @@ function syncFeeds() {
       feed.set(k, s.docs ? s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).reverse() : s.data() || {});
       // The rider's phone makes the pickup code once, as soon as the seat is accepted.
       if (k.startsWith('code/') && !s.exists()) D.setDoc(q, { code: String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0') }).catch(console.error);
-      if (k.startsWith('live/')) { if (drawn === 'live') drawTrip(); } else refresh();
+      if (k.startsWith('live/')) { nearAlert(); if (drawn === 'live') drawTrip(); } else refresh();
     }, e => { console.error(e); feeds.delete(k); feed.delete(k); }));
   });
 }
@@ -683,11 +683,12 @@ function riderTrip(r, soon) {
   const head = { coming: [`${name} is on the way`, etaText(r, a, at(r, a), 'At your pickup', pinOf(q))], here: [`${name} has arrived`, `Meet at ${q.come ? 'your pin' : spot(r, a)}. Check the vehicle and the person before you get in.`],
     riding: [`On the way to ${spot(r, b)}`, etaText(r, b, at(r, b), 'Reaching')], done: [`You have reached ${spot(r, b)}`, `Pay ₹${fare(r, q.stop, q.drop)} straight to ${name}${upi ? `. UPI ID: ${esc(upi)}` : ''}.`] }[q.step]
     || ['Your seat is confirmed', etaText(r, a, at(r, a), 'Pickup', pinOf(q)) + (q.come ? ` ${name} can see your exact pin.` : '')];
+  if (isNear(q)) head[0] = `${name} is near your pickup`;
   const order = ['', ...Object.keys(STEPS)], now = order.indexOf(q.step || '');
   return `<div class="panel" ><h2>${head[0]}</h2><p>${head[1]}</p>${soon}
       ${['riding', 'done'].includes(q.step) ? '' : `<div class="otp"><span>Your pickup code</span><strong>${code ? esc(code) : '····'}</strong><span class="soft">Tell ${name} this only when you are at the right vehicle.</span></div>`}
       <ol class="progress">${['Accepted', ...Object.values(STEPS)].map((s, i) => `<li class="${i <= now ? 'on' : ''}" ${i === now ? 'aria-current="step"' : ''}>${s}</li>`).join('')}</ol>
-      ${q.step === 'done' || soon ? '' : `<p class="soft">${spotOf(r) ? `${name} is sharing a live location. Times are estimates without traffic.` : old ? `Last location was ${Math.round((Date.now() - seenAt(seen)) / 6e4)} min ago. ${name}'s page may be closed.` : `${name} isn't sharing a location now.`}</p>`}</div>
+      ${q.step === 'done' || soon ? '' : `<p class="soft">${spotOf(r) ? `${name} is sharing a live location. Times are estimates without traffic.${q.step === 'riding' || q.step === 'here' ? '' : ' Keep this site open with the screen on, and it will alert you when they are about 500 metres away.'}` : old ? `Last location was ${Math.round((Date.now() - seenAt(seen)) / 6e4)} min ago. ${name}'s page may be closed.` : `${name} isn't sharing a location now.`}</p>`}</div>
     <div class="panel">${person(r.driver, r.driverName)}<p>${icon(r.vehicle)} ${kind(r)}, ${esc(r.model)}</p><p>${spot(r, a)} to ${spot(r, b)}, ₹${fare(r, q.stop, q.drop)}</p>
       <div class="actions">${callButton(q)}${chatLink('chat/' + r.id, 'Open chat', 'plain')}${['riding', 'done'].includes(q.step) ? '' : mapsLink([pinOf(q) ? [pinOf(q).lat, pinOf(q).lng] : spotAt(r, a)], 'Pickup in Google Maps')}</div>${callButton(q) ? '' : `<p class="soft">To call, ${name} must first share a number.</p>`}${shareToggle(q)}${safeLinks(q, r)}</div>`;
 }
@@ -862,6 +863,35 @@ function newsForDriver(x) {
   x.loaded = true;
 }
 const tell = msg => { toast(msg); navigator.vibrate?.(200); };
+
+// "The driver is near": once per seat, while the rider has this site open and the driver shares a live location.
+const NEAR_KM = .5;
+function isNear(q) {
+  const r = rideBy(q.rideId), s = r && spotOf(r), pin = pinOf(q);
+  if (!s || q.rider !== user.uid || ['here', 'riding', 'done'].includes(q.step) || (q.come && !feed.has('pin/' + q.id))) return false;
+  return gap([s.lat, s.lng], pin ? [pin.lat, pin.lng] : spotAt(r, legOf(q, r)[0])) <= NEAR_KM;
+}
+let missed = ''; // an alert that came while another tab or app was in front
+function nearAlert() {
+  for (const q of accepted()) {
+    const key = 'near:' + q.id; if (localStorage.getItem(key) || !isNear(q)) continue;
+    localStorage.setItem(key, 1);
+    const msg = `${q.driverName} is near, about ${NEAR_KM * 1000} metres or less from your pickup`;
+    toast(msg, 12e3); navigator.vibrate?.([300, 150, 300, 150, 300]); chime();
+    if (document.hidden) missed = msg;
+  }
+}
+// Browsers allow sound only after a tap on the page, so the first tap gets it ready.
+let audio = null;
+addEventListener('pointerup', () => { try { audio ??= new AudioContext(); if (audio.state !== 'running') audio.resume().catch(() => {}); } catch { /* no sound on this browser */ } });
+function chime() {
+  if (!audio) return;
+  audio.resume().then(() => [0, .22, .44, 1, 1.22, 1.44].forEach((t, i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + t;
+    o.frequency.value = [660, 880, 1100][i % 3]; g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(.5, at + .02); g.gain.exponentialRampToValueAtTime(.0001, at + .2);
+    o.connect(g).connect(audio.destination); o.start(at); o.stop(at + .22);
+  })).catch(() => {});
+}
 
 const nextWeek = r => new Date(+start(r) + 7 * 24 * HOUR);
 const canRepeat = r => (!isNow(r) || isCity(r)) && nextWeek(r) > new Date() && +nextWeek(r) < Date.now() + 9 * 24 * HOUR && !myRides.some(x => x.status === 'open' && +start(x) === +nextWeek(r));
@@ -1072,7 +1102,7 @@ function render(moved) {
 }
 // New data arrived: redraw, unless that would wipe something being typed.
 function refresh() {
-  syncFeeds(); if (profile) { tidyNow(); tidyTrack(); tidyPins(); }
+  syncFeeds(); if (profile) { nearAlert(); tidyNow(); tidyTrack(); tidyPins(); }
   if (drawn === 'live' && $('#trip') && inTrip($('#live-trip').dataset.id)) { drawTrip(); badge(); return; }
   if (drawn === 'now' && $('#now')?.dataset.key === nowKey()) { drawLive(); badge(); return; }
   const k = $('#msgs')?.dataset.key;
@@ -1091,7 +1121,7 @@ function syncPost(f) {
   $('#h-cost').textContent = `Up to ₹${maxCost(f.vehicle.value, +f.seats.value)} for a ${big ? 'car with 5 or 6 free seats' : f.vehicle.value}, so it stays cost sharing.`;
 }
 let timer;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 4000); }
+function toast(msg, time = 4000) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), time); }
 function go(hash) { if (location.hash === hash) render(true); else location.hash = hash; }
 
 class Say extends Error {}
@@ -1421,7 +1451,7 @@ const forms = {
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target; run(f, () => forms[f.dataset.form](f, Object.fromEntries(new FormData(f)))); });
 addEventListener('hashchange', () => render(true));
 setInterval(refresh, 60e3); // drop rides that have just left, close chats on time
-addEventListener('visibilitychange', () => { if (!document.hidden && user) { drawMessages(); badge(); if (track.id) keepAwake(); } });
+addEventListener('visibilitychange', () => { if (!document.hidden && missed) { toast(missed, 12e3); missed = ''; } if (!document.hidden && user) { drawMessages(); badge(); if (track.id) keepAwake(); } });
 
 A.onAuthStateChanged(auth, async u => {
   stopListening(); user = u; ready = true; joining = false; render(true);
