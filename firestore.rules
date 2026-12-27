@@ -22,15 +22,18 @@ rules_version = '2';
 //   status pending|accepted|declined|cancelled|ridecancelled|invited, createdAt, updatedAt
 //   For "Ride now", stop is the pickup and drop is where they get off, both 0-7,
 //   or places in app/city.js for an All Hyderabad ride.
+//   come: hundreds of metres from stop to the rider's own pin, if they ask to be picked up there
 //   invited: a driver offered a seat to someone in wanted; the rider then accepts or cancels
 // wanted/{uid}                     members can read; "I need a ride now", one per member
-//   rider, riderName, from, to, area 'city' (optional), createdAt; drivers can answer it for 30 minutes
+//   rider, riderName, from, to, area 'city' and come (optional), createdAt; drivers can answer it for 30 minutes
 // requests/{id}/private/rider      { phone }       driver reads it only once accepted
 // requests/{id}/private/driver     { phone, upi }  rider reads it only once accepted
 //   phone is '' until that person chooses to share it
 //   Trip, set by the driver from 1 hour before leaving: step coming|here|riding|done, only forwards.
 //   code: the rider's 4 digits, needed to reach riding.
 // requests/{id}/private/code       { code }        only that rider reads it; the rider tells the driver
+// requests/{id}/private/pin        { lat, lng, name } the exact pickup, only if the rider asks the driver to come
+//   that driver reads it only once accepted, until dropped off or 4 hours after the start
 // rides/{id}/live/driver           lat, lng, at; the driver's latest position only, while they share it
 //   the driver and accepted riders still on the trip, until 1 hour after the expected arrival
 // rides/{id}/messages/{id}         by, name, text 1-300, createdAt; never edited
@@ -166,7 +169,7 @@ service cloud.firestore {
     // More seats, lower share, so a full big car still only covers its petrol.
     function fairCost(d) { return isCity(d) ? cityCost(d) : d.cost <= (d.seats > 4 ? 35 : 50); }
     function isValidRequest(d) {
-      return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt', 'drop', 'step', 'code'])
+      return d.keys().hasOnly(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt', 'drop', 'step', 'code', 'come'])
         && d.keys().hasAll(['rideId', 'rider', 'riderName', 'driver', 'driverName', 'stop', 'startsAt', 'status', 'createdAt', 'updatedAt'])
         && text(d.rideId, 1, 64) && text(d.rider, 1, 128) && text(d.driver, 1, 128)
         && text(d.riderName, 2, 40) && text(d.driverName, 2, 40)
@@ -175,6 +178,7 @@ service cloud.firestore {
         && d.startsAt is timestamp && d.createdAt is timestamp
         && (!('step' in d) || d.step in ['coming', 'here', 'riding', 'done'])
         && (!('code' in d) || text(d.code, 4, 4))
+        && (!('come' in d) || ('drop' in d && whole(d.come, 1, 50)))
         && d.updatedAt == request.time;
     }
 
@@ -279,10 +283,11 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
 
       function isValidWanted(d) {
-        return d.keys().hasOnly(['rider', 'riderName', 'from', 'to', 'createdAt', 'area'])
+        return d.keys().hasOnly(['rider', 'riderName', 'from', 'to', 'createdAt', 'area', 'come'])
           && d.keys().hasAll(['rider', 'riderName', 'from', 'to', 'createdAt'])
           && d.rider == uid() && d.riderName == me().name
           && ('area' in d ? d.area == 'city' && isPlace(d.from) && isPlace(d.to) : whole(d.from, 0, 7) && whole(d.to, 0, 7))
+          && (!('come' in d) || ('area' in d && whole(d.come, 1, 50)))
           && d.from != d.to && d.createdAt == request.time;
       }
     }
@@ -310,7 +315,7 @@ service cloud.firestore {
             && changesOnly(['status', 'updatedAt']) && seatsMove(resource.data.rideId, -1))
           // Rider asks again after cancelling.
           || (resource.data.status == 'cancelled' && next().status == 'pending'
-            && changesOnly(['status', 'updatedAt', 'stop', 'drop', 'step', 'code'])
+            && changesOnly(['status', 'updatedAt', 'stop', 'drop', 'step', 'code', 'come'])
             && !('step' in next()) && !('code' in next()) && canAsk(next()))
         ))
         || (resource.data.driver == uid() && resource.data.status == 'accepted' && changesOnly(['step', 'code', 'updatedAt'])
@@ -359,6 +364,7 @@ service cloud.firestore {
         return ride.driver == uid() && d.rider != uid() && isNow(ride) && 'drop' in d
           && takesRiders(ride) && ride.taken < ride.seats && ride.startsAt == d.startsAt
           && want.riderName == d.riderName && isCity(want) == isCity(ride) && want.from == d.stop && want.to == d.drop
+          && want.get('come', 0) == d.get('come', 0)
           && want.createdAt > request.time - duration.value(30, 'm')
           && onTheWay(ride, d.stop, d.drop) && noBlocks(d.rider, uid());
       }
@@ -405,6 +411,16 @@ service cloud.firestore {
         allow get: if isAuthenticated() && who == 'code' && before().rider == uid();
         allow create: if isMember() && who == 'code' && before().rider == uid() && before().status == 'accepted'
           && next().keys().hasOnly(['code']) && next().code is string && next().code.matches('^[0-9]{4}$');
+        // The rider's exact pickup spot, only when they ask the driver to come to it.
+        allow get: if isAuthenticated() && who == 'pin' && (before().rider == uid()
+          || (before().driver == uid() && before().status == 'accepted' && before().get('step', 'none') != 'done'
+            && request.time < before().startsAt + duration.value(4, 'h')));
+        allow create, update: if isMember() && who == 'pin' && after().rider == uid()
+          && after().status in ['pending', 'accepted'] && after().get('come', 0) > 0
+          && next().keys().hasOnly(['lat', 'lng', 'name']) && next().keys().hasAll(['lat', 'lng', 'name'])
+          && next().lat is number && next().lat > 17 && next().lat < 18
+          && next().lng is number && next().lng > 77.9 && next().lng < 79
+          && text(next().name, 1, 80);
         allow delete: if isAuthenticated() && uid() in [before().rider, before().driver]
           && (who != 'code' || !existsAfter(requestDoc(requestId)));
       }

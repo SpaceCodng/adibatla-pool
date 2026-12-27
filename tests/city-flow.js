@@ -17,6 +17,8 @@ export default async function flow() {
   const place = (side, words) => { const found = type(side, words); if (!found[0]) throw Error('no place for ' + words); found[0].click(); };
   const DB = 'http://127.0.0.1:8080/v1/projects/demo-pool/databases/(default)/documents/', boss = { headers: { Authorization: 'Bearer owner' } };
   const mode = m => click(`#c-nowMode-${m}`);
+  // A made-up building instead of the real search service.
+  const real = window.fetch; window.fetch = (u, o) => !String(u).includes('photon') ? real(u, o) : Promise.resolve(new Response(JSON.stringify({ features: /blue|reverse/i.test(u) ? [{ properties: { name: /reverse/.test(u) ? 'Pin Street' : 'Blue <i>Towers', district: 'Test Colony' }, geometry: { coordinates: [78.429, 17.3985] } }] : [] })));
   window.confirm = () => true; localStorage.removeItem('area');
   try {
     await wait('page', () => $('[data-form=signin]') || !$('.tabs').hidden); if (!$('.tabs').hidden) await signOut();
@@ -25,7 +27,7 @@ export default async function flow() {
     // 1. The driver plans a ride for two days.
     await signIn('driver', '#/post'); if (!$('[data-form=post]') && !$('[data-form=postCity]')) throw Error('no form'); await click('#c-area-road'); ck('the Adibatla form is still there', !!$('[data-form=post] [name=dir]')); await click('#c-area-city'); const f = () => $('[data-form=postCity]');
     f().requestSubmit(); await wait('places needed', () => $('.error').innerText.includes('where you start')); ck('needs places from the list', true);
-    ck('search finds other spellings', type('to', 'hitech')[0].innerText === 'HITEC City Metro' && type('to', 'punjagutta')[0].innerText === 'Panjagutta Metro'); type('to', 'zzz'); ck('says when a place is missing', $('#c-to-list').innerText.includes('No such place'));
+    ck('search finds other spellings', type('to', 'hitech')[0].innerText === 'HITEC City Metro' && type('to', 'punjagutta')[0].innerText === 'Panjagutta Metro'); type('to', 'zzz'); await wait('search ends', () => $('#c-to-list').innerText.includes('No such place')); ck('says when a place is missing', true);
     place('from', 'lb nagar'); place('to', 'hitec'); ck('cost follows the distance', f().cost.value === '70' && $('#h-cost').innerText.includes('25 km')); change(f().elements.seats, '6'); ck('lower share for a big car', f().cost.value === '50'); change(f().elements.seats, '3');
     f().cost.value = '90'; change($('#model'), 'Grey <i>Swift'); const days = $$('[name=days]'); change(days[1]); change(days[2]); f().requestSubmit(); await wait('cost cap', () => $('.error').innerText.includes('₹70')); ck('cannot charge more than the cap', true);
     f().cost.value = '65'; f().requestSubmit(); await wait('my trips', () => $$('section.mine').filter(x => x.innerText.includes('LB Nagar Metro to HITEC City Metro')).length === 2); ck('two city rides offered', !$('#app i')); await signOut();
@@ -47,6 +49,22 @@ export default async function flow() {
     const g = $('a[href^="https://www.google.com/maps/dir/"]'); ck('pickup opens in Google Maps', g && new URL(g.href).searchParams.get('destination') === PLACES.find(p => p[0] === 'Mehdipatnam').slice(1, 3).join(',')); const ride = location.hash.split('/').pop();
     await fetch(DB + `rides/${ride}/live/driver`, { method: 'PATCH', ...boss, body: JSON.stringify({ fields: { lat: { doubleValue: 17.3752 }, lng: { doubleValue: 78.475 }, at: { timestampValue: new Date().toISOString() } } }) }); await wait('car', () => $('.carpin')); ck('minutes to pickup from a live position', /in about \d+ min/.test($('#trip').innerText)); await signOut();
     await signIn('driver', '#/live/' + ride); await wait('driver trip', () => $('[data-act=track]')); const u = new URL($('#trip a[href^="https://www.google.com/maps/dir/"]').href).searchParams; ck('driver gets directions through every stop', u.get('waypoints').split('|').length === 2 && !!u.get('destination')); await signOut();
+
+    // 4. A rider at a building that is not in our list asks the driver to come to it.
+    await signIn('rider', '#/now'); await click('#c-area-city'); await mode('ride'); type('from', 'blue tow'); await wait('building', () => $('#c-from-list [data-hit]')); ck('search finds a building', $('#c-from-list').innerText.includes('Blue <i>Towers') && !$('#c-from-list i')); $('#c-from-list [data-hit]').click();
+    ck('closest meeting place and walk shown', /Closest meeting place: Mehdipatnam, 0\.\d km, \d+ min walk/.test($('#c-pins').innerText)); place('to', 'gachibowli'); await wait('driver', () => $('#live [data-act=askNow]')); ck('driver list shows the walk', $('#live').innerText.includes('min walk to Mehdipatnam'));
+    await wait('map pins', () => $('#pickmap .pinmark.from') && $('#pickmap .pinmark.to')); ck('map shows pickup and drop pins', !$('#pick').hidden && $$('#pickmap .carpin').length === 1);
+    const tap = $('#c-pins .come'); tap.checked = true; tap.dispatchEvent(new Event('change', { bubbles: true })); await click('#live [data-act=askNow]'); await wait('sent', () => $('#live').innerText.includes('Waiting')); await nav('#/trips'); ck('rider sees what they asked', text().includes('to come to your pin')); await signOut();
+    await signIn('driver', '#/trips'); await wait('asks to come', () => text().includes('Asks you to come to them, about 0.7 km from Mehdipatnam')); ck('driver sees distance but not the spot', !text().includes('Blue'));
+    [...$$('.panel')].find(x => x.innerText.includes('Asks you to come')).querySelector('[data-act=accept]').click(); await wait('spot', () => text().includes('Blue <i>Towers')); ck('accepted driver sees the exact spot', true);
+    await nav('#/live/' + ride); await wait('pin on trip map', () => $('#map') && $('#map').innerText.includes("Riya's pin")); ck('trip map and directions use the pin', $('#trip a[href^="https://www.google.com/maps/dir/"]').href.includes('17.3985')); await signOut();
+    await signIn('rider', '#/trips'); [...$$('.panel')].find(x => x.innerText.includes('coming to your pin')).querySelector('[data-act=cancel]').click(); await wait('given up', () => !text().includes('coming to your pin'));
+    const pins = (await (await real('http://127.0.0.1:8080/v1/projects/demo-pool/databases/(default)/documents:runQuery', { method: 'POST', ...boss, body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'private', allDescendants: true }] } }) })).json()).filter(x => x.document?.name.endsWith('/pin')); ck('giving up the seat deletes the pin', !pins.length);
+
+    // 5. Tapping the map.
+    await nav('#/find'); await click('#p-from'); const m = $('#pickmap').getBoundingClientRect(), hit = { bubbles: true, clientX: m.left + m.width / 2, clientY: m.top + m.height / 2 + 30 }, on = document.elementFromPoint(hit.clientX, hit.clientY); for (const t of ['mousedown', 'mouseup', 'click']) on.dispatchEvent(new MouseEvent(t, hit));
+    await wait('street name', () => $('#c-from').value === 'Pin Street, Test Colony'); ck('tapping the map sets the pickup', $('#c-pins').innerText.includes('Closest meeting place')); await click('#c-area-road'); ck('road section shows its own map', !$('#pick').hidden && $('#pickbar').hidden); await nav('#/trips'); ck('no map on My trips', $('#pick').hidden); await signOut();
   } catch (e) { log.push('STOPPED ' + e.message); }
+  window.fetch = real;
   return log.join('\n');
 }
