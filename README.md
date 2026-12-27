@@ -1,6 +1,6 @@
-# LB Nagar–Adibatla Pool
+# Hyderabad Pool
 
-Share car and bike rides between LB Nagar and Adibatla, Hyderabad, and split the petrol cost.
+Share car and bike rides anywhere in Hyderabad, including LB Nagar to Adibatla, and split the petrol cost.
 
 - **App:** https://adibatla-pool.web.app/ (opens `app/`). Needs a free account.
 - **Demo:** https://adibatla-pool.web.app/demo/. Made-up people and rides, no account, saved only in your browser.

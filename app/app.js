@@ -1053,12 +1053,18 @@ const accountPage = () => { const sum = total(greens()); return `<h1 class="sr">
     <a href="#/score">${scores.get(user.uid)?.count >= 3 ? '' : icon('star')}<span>${rating(user.uid)}<span class="soft">My rating</span></span>${icon('next')}</a></div>
   <a class="green" href="#/green"><span class="soft">${icon('leaf')}My green savings</span><strong>${show(sum.co2)} kg <span>CO₂ saved</span></strong>
     <span>${sum.count ? `${vehicles(sum.count)} off the road. Level:&nbsp;${sum.level}` : 'Share your first ride to start your certificate'}</span>${icon('next')}</a>
-  <div class="menu">${row('#/trips', 'trips', 'My trips')}${row('#/details', 'rupee', 'UPI ID for cost sharing', profile.upi ? esc(profile.upi) : 'Not added')}${row('#/privacy', 'shield', 'Privacy and safety')}${admin ? row('#/stats', 'road', 'Weekly count') : ''}<button type="button" data-act="signout">${icon('out')}Sign out</button></div>
+  <div class="menu">${row('#/trips', 'trips', 'My trips')}${row('#/details', 'rupee', 'UPI ID for cost sharing', profile.upi ? esc(profile.upi) : 'Not added')}<button type="button" data-act="invite">${icon('share')}<span>Invite a friend<span class="soft">More people means more rides</span></span></button>${installer ? `<button type="button" data-act="install">${icon('down')}Put the app on my home screen</button>` : ''}${row('#/help', 'help', 'Help')}${row('#/privacy', 'shield', 'Privacy and safety')}${admin ? row('#/stats', 'road', 'Weekly count') : ''}<button type="button" data-act="signout">${icon('out')}Sign out</button></div>
   ${blocks.length ? `<section><h2>People you blocked</h2>${blocks.map(b => `<div class="panel sign-row"><span>${esc([...asked, ...incoming].flatMap(q => [[q.driver, q.driverName], [q.rider, q.riderName]]).find(x => x[0] === b.who)?.[1] || 'Member')}</span><button type="button" class="btn plain" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join('')}</section>` : ''}
   <details class="panel"><summary>Delete my account</summary><form data-form="delete" novalidate>
     <p>This cancels your upcoming rides and seats, then deletes your profile, rides, requests and green savings. It can't be undone.</p>
     ${usesPassword() ? field('delpass', 'Your password', 'password', 'autocomplete="current-password"') : '<p>Google will ask you to confirm it\'s you.</p>'}
     ${error}<button class="btn danger">Delete my account</button></form></details>`; };
+// Chrome tells us when the site can be installed; keep that until the member taps the button.
+let installer = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (drawn === 'account') refresh(); });
+addEventListener('appinstalled', () => { installer = null; if (drawn === 'account') refresh(); });
+const online = () => { $('#offline').hidden = navigator.onLine; };
+addEventListener('online', online); addEventListener('offline', online); online();
 const toAccount = '<a class="back" href="#/account">Back to Account</a>';
 const detailsPage = () => `${toAccount}<h1>Your details</h1><p class="soft">${esc(user.email)}. Member since ${fmtDay(profile.createdAt?.toDate?.() ?? new Date(), { month: 'long', year: 'numeric' })}.</p>${profileForm(profile, false)}`;
 const scorePage = () => `${toAccount}<h1>My rating</h1><div class="panel score">${rating(user.uid)}${scores.get(user.uid)?.count >= 3 ? '' : '<p class="soft">Your stars show after 3 ratings.</p>'}</div>
@@ -1143,6 +1149,16 @@ const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? '
   <h2>Contact us</h2><p><a href="https://docs.google.com/forms/d/e/1FAIpQLSf5XH9nvq8C1sdfW0qli-xMZK4OIeT_RVnFNqsGV2Gc1DRPIA/viewform?usp=pp_url&amp;entry.1445519483=Question+or+problem:+" target="_blank" rel="noopener">Send a message with our Google Form</a>. Write it in the box that starts with "Question or problem". The form also asks a few short questions about your travel.</p><p>For a reply, add your WhatsApp number at the end of the form. Only the organiser sees it.</p></div>`;
 
 /* ---------- drawing ---------- */
+const helpPage = () => `<div class="prose"><a class="back" href="#/${user ? 'account' : ''}">Back</a><h1>Help</h1>
+  <h2>If you need a ride</h2><ol><li>Open <a href="#/find">Find</a> to plan ahead, or <a href="#/now">Now</a> to leave in the next 30 minutes.</li><li>Type your two places or tap the map, then ask for a seat.</li><li>When the driver accepts, use the ride chat to agree where to meet.</li><li>Open the Live trip page before pickup. Check the vehicle and the person, then tell the driver your 4-digit code.</li><li>Pay your share straight to the driver, then rate the ride in My trips.</li></ol>
+  <h2>If you are driving</h2><ol><li>Open <a href="#/post">Offer</a> and post a trip you are already making.</li><li>Accept riders in <a href="#/trips">My trips</a>.</li><li>From an hour before you leave, open Live trip. Share your location and tap I'm on the way.</li><li>At pickup, type the rider's code. At the end, tap Dropped off.</li></ol>
+  <h2>Why isn't my trip in my green savings?</h2><p>It counts only after the driver types the rider's code and taps Dropped off on the Live trip page.</p>
+  <h2>Will my phone alert me?</h2><p>Only while this site is open with the screen on. You then get a message when a driver accepts, sets off, comes within about 500 metres, or arrives. With the site closed you get nothing, so check My trips.</p>
+  <h2>How much can a driver ask for?</h2><p>The app sets the highest share by distance, so a trip shares its running cost and isn't a taxi. Drivers can ask for less. We take nothing and never handle the money.</p>
+  <h2>Who are the other members?</h2><p>We check email addresses only, not identity, licences or insurance. Check for yourself, share your trip with someone at home, and call 112 in an emergency. You can report or block a member from the ride page or chat.</p>
+  <h2>Put it on your home screen</h2><p>Android: open the Chrome menu, then Add to Home screen. iPhone: in Safari tap Share, then Add to Home Screen.</p></div>`;
+const OPEN = { privacy: privacyPage, help: helpPage }; // pages anyone can read
+const TITLES = { find: 'Find a ride', now: 'Ride now', ride: 'Ride', post: 'Offer a ride', edit: 'Edit ride', trips: 'My trips', chat: 'Ride chat', live: 'Live trip', lost: 'Lost item', account: 'Account', details: 'Your details', score: 'My rating', green: 'My green savings', stats: 'Weekly count', privacy: 'Privacy and safety', help: 'Help' };
 const PAGES = { find: findPage, now: nowPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, chat: chatPage, live: livePage, lost: lostPage, account: accountPage, details: detailsPage, score: scorePage, green: greenPage, stats: statsPage };
 let ready = false, drawn = '';
 function render(moved) {
@@ -1150,17 +1166,18 @@ function render(moved) {
   const signedUp = user && user.emailVerified && profile;
   const page = PAGES[name] ? name : 'find', keep = document.activeElement?.id;
   let html;
-  if (name === 'privacy') html = privacyPage();
+  if (Object.hasOwn(OPEN, name)) html = OPEN[name]();
   else if (!ready) html = '<p class="soft">Loading…</p>';
   else if (!user) html = signInPage();
   else if (!user.emailVerified) html = verifyPage();
   else if (profile === undefined) html = '<p class="soft">Loading…</p>';
   else if (!profile) html = `<h1>Set up your profile</h1>${profileForm({}, true)}<button type="button" class="linkish" data-act="signout">Sign out</button>`;
   else html = PAGES[page](...args);
-  $('#app').innerHTML = html; drawn = signedUp && name !== 'privacy' ? page : '';
-  drawToggle(['now', 'find', 'post'].includes(drawn)); $('.tabs').hidden = !signedUp; document.body.dataset.page = name === 'privacy' ? 'privacy' : drawn || (ready && !user ? 'welcome' : 'setup');
+  $('#app').innerHTML = html; drawn = signedUp && !Object.hasOwn(OPEN, name) ? page : '';
+  document.title = Object.hasOwn(OPEN, name) || drawn ? `${TITLES[drawn || name]}, Hyderabad Pool` : 'Hyderabad Pool';
+  drawToggle(['now', 'find', 'post'].includes(drawn)); $('.tabs').hidden = !signedUp; document.body.dataset.page = Object.hasOwn(OPEN, name) ? 'privacy' : drawn || (ready && !user ? 'welcome' : 'setup');
   const tab = { ride: 'find', edit: 'trips', chat: 'trips', live: 'trips', lost: 'trips', stats: 'account', details: 'account', score: 'account', green: 'account' }[page] || page;
-  document.querySelectorAll('.tabs a').forEach(a => signedUp && name !== 'privacy' && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.querySelectorAll('.tabs a').forEach(a => drawn && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (map && !map.box.isConnected) { map.close(); map = null; }
   drawMessages(); drawTrip(); badge(); drawPick(); drawCert();
   const form = $('[data-form=post]'); if (form) syncPost(form);
@@ -1374,6 +1391,11 @@ const slow = {
     await D.setDoc(D.doc(reqRef(q.id), 'private', driving ? 'driver' : 'rider'), driving ? { phone, upi: profile.upi } : { phone });
     toast(d.on ? `${other(q)[1]} can now see your number` : 'Your number is hidden');
   },
+  async install() { const e = installer; installer = null; await e?.prompt(); refresh(); },
+  async invite() {
+    const url = 'https://adibatla-pool.web.app/', text = 'Going my way? Share car and bike rides across Hyderabad and split the petrol. It\'s free:';
+    try { if (navigator.share) await navigator.share({ title: 'Hyderabad Pool', text, url }); else { await navigator.clipboard.writeText(`${text} ${url}`); toast('Invite copied. Paste it to a friend.'); } } catch (e) { if (e.name !== 'AbortError') throw e; }
+  },
   async saveCert() { saveFile(await certFile()); },
   async shareCert() {
     const file = await certFile();
@@ -1394,7 +1416,7 @@ const slow = {
   async decline(d) { await settle(incoming.find(q => q.id === d.id), 'declined', -1); toast('Done'); },
   async cancelRide(d) { if (confirm('Cancel this ride? Everyone who asked for a seat will see that it is cancelled.')) { await cancelRide(d.id); toast('Ride cancelled'); } },
   async block(d) { await block(d.who); render(true); toast('Blocked'); },
-  async unblock(d) { await D.deleteDoc(ref('blocks', d.id)); blocks = blocks.filter(b => b.id !== d.id); render(); toast('Unblocked'); },
+  async unblock(d) { await D.deleteDoc(ref('blocks', d.id)); blocks = blocks.filter(b => b.id !== d.id); refresh(); toast('Unblocked'); },
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;

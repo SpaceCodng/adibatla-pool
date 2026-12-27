@@ -59,7 +59,7 @@ export default async function flow() {
     await wait('edited', () => location.hash === '#/trips'); await signOut();
 
     await join('rider', { name: 'Riya Rider', phone: '9000000002', upi: '' });
-    ck('no weekly count link for members', (await nav('#/account'), !$('a[href="#/stats"]')));
+    ck('no weekly count link for members', (await nav('#/account'), !$('a[href="#/stats"]'))); ck('invite and help are in the menu', !!$('[data-act=invite]') && !!$('.menu a[href="#/help"]')); await nav('#/help'); ck('help page opens with its own title', text().includes('If you are driving') && document.title.startsWith('Help')); await nav('#/account');
     await nav('#/stats'); ck('weekly count is closed to members', text().includes('Only the organiser') && !$('.counts')); await nav('#/find');
     if (!text().includes('to\nAdibatla')) await click('#swap');
     await wait('rides listed', () => text().includes('Dana <b>Driver')); ck('rider sees the ride, names shown as plain text', !$('.who strong b'));

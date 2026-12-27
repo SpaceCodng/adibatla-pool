@@ -1,0 +1,11 @@
+{
+  "id": "/app/", "name": "Hyderabad Pool", "short_name": "Hyd Pool",
+  "description": "Share car and bike rides anywhere in Hyderabad and split the petrol cost.",
+  "start_url": "/app/", "scope": "/app/", "display": "standalone", "background_color": "#f8c81c", "theme_color": "#ffffff", "lang": "en-IN",
+  "icons": [
+    { "src": "icons/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [ { "name": "Ride now", "url": "/app/#/now" }, { "name": "Offer a ride", "url": "/app/#/post" }, { "name": "My trips", "url": "/app/#/trips" } ]
+}
