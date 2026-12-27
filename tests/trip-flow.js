@@ -1,7 +1,10 @@
 // The live trip page as two made-up people with a pretend GPS, against the local test tools only.
 // Run node tests/seed.mjs first, open /app/ on 127.0.0.1, then in the console:
 //   (await import('/tests/trip-flow.js')).default()
-import { STOP_AT } from '/app/road.js?v=1';
+import { ROAD, STOP_AT } from '/app/road.js?v=1';
+// Road km from LB Nagar to a stop: walk the road in tiny steps and stop where it passes closest.
+const flat = p => [p[0] * 110.6, p[1] * 105.6];
+const way = i => { const s = flat(STOP_AT[i]); let best = [9, 0], km = 0; for (let n = 1; n < ROAD.length; n++) { const a = flat(ROAD[n - 1]), b = flat(ROAD[n]), len = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t <= 1; t += .02) { const d = Math.hypot(a[0] + t * (b[0] - a[0]) - s[0], a[1] + t * (b[1] - a[1]) - s[1]); if (d < best[0]) best = [d, km + t * len]; } km += len; } return best[1]; };
 const PICK = STOP_AT[2];
 export default async function flow() {
   if (location.hostname !== '127.0.0.1') throw Error('Local test copy only');
@@ -32,7 +35,7 @@ export default async function flow() {
     await put(q, { rideId: 't1', rider: riya, riderName: 'Riya', driver: dana, driverName: 'Dana', stop: 2, drop: 4, startsAt: starts, status: 'accepted', createdAt: t, updatedAt: t });
     await put(q + '/private/rider', { phone: '' }); await put(q + '/private/driver', { phone: '9000000001', upi: 'dana@example' });
 
-    await signIn('rider', '#/trips'); await click('a[href="#/live/t1"]'); await wait('code', () => /^\d{4}$/.test($('.otp strong')?.innerText)); const code = $('.otp strong').innerText;
+    await signIn('rider', '#/green'); await wait('no savings', () => text().includes('Nothing saved yet')); ck('an old seat without a drop-off does not count', !$('#cert')); await nav('#/trips'); await click('a[href="#/live/t1"]'); await wait('code', () => /^\d{4}$/.test($('.otp strong')?.innerText)); const code = $('.otp strong').innerText;
     ck('rider gets a 4-digit code and planned times', text().includes('Your seat is confirmed') && text().includes('by the planned time') && text().includes("isn't sharing a location"));
     ck('call button only for a shared number', $('#trip a[href="tel:+919000000001"]')?.innerText.includes('Call Dana'));
     await wait('map', () => $$('#map .leaflet-interactive').length >= 9); ck('map shows the road, stops, pickup and drop', $('#map').innerText.includes('Pickup: Hastinapuram') && $('#map').innerText.includes('Drop: Injapur') && !$('.carpin'));
@@ -55,9 +58,12 @@ export default async function flow() {
     $('#trip [name=otp]').value = code; $('[data-form=otp]').requestSubmit(); await wait('started', () => $('[data-to=done]')); ck('right code starts the ride', text().includes('Ride started') && text().includes('Reaching'));
     await nav('#/trips'); ck('cannot remove a rider mid-ride', $$('section.mine').find(x => x.innerText.includes('Ragannaguda')) && !$$('[data-act=decline]').some(b => b.dataset.id.startsWith('t1_'))); ck('still sharing on other pages', await has('rides/t1/live/driver'));
     await nav('#/live/t1'); await click('[data-to=done]'); await wait('done', () => text().includes('Dropped off.')); await wait('position removed', async () => !(await has('rides/t1/live/driver'))); ck('location stops by itself after the last drop', !!$('[data-act=track]') && !watcher);
+    ck('driver sees what the trip saved', /\d\.\d kg CO₂ saved by sharing/.test(text())); await nav('#/green'); ck('trip adds to the driver green savings', text().includes('\n1\nvehicle trip off the road') || text().includes('1\nvehicle trip')); await nav('#/live/t1');
     await click('[data-act=track]'); await wait('position removed again', async () => !(await has('rides/t1/live/driver')) || $('[data-act=untrack]')); await signOut(); await wait('gone', async () => !(await has('rides/t1/live/driver'))); ck('signing out removes the location', true);
 
-    await signIn('rider', '#/live/t1'); await wait('reached', () => text().includes('You have reached Injapur')); ck('rider sees reached, share and UPI, no code', text().includes('Pay ₹15 straight to Dana. UPI ID: dana@example') && !$('.otp')); await signOut();
+    await signIn('rider', '#/live/t1'); await wait('reached', () => text().includes('You have reached Injapur')); ck('rider sees reached, share and UPI, no code', text().includes('Pay ₹15 straight to Dana. UPI ID: dana@example') && !$('.otp'));
+    const km = way(4) - way(2); await nav('#/green'); await wait('savings', () => $('.green.big')); ck('rider saving matches the distance', $('.green.big').innerText.includes((km * .13).toFixed(1) + ' kg') && $('.green.big').innerText.includes(km.toFixed(1)) && $$('.counted li').length === 1);
+    await new Promise(r => setTimeout(r, 400)); const px = $('#cert').getContext('2d').getImageData(10, 840, 1, 1).data; ck('certificate is drawn', px[0] === 12 && px[1] === 138); await nav('#/details'); $('#upi').value = 'riya@example'; $('[data-form=profile]').requestSubmit(); await wait('saved', () => $('#toast').innerText === 'Saved'); await nav('#/account'); ck('details are saved and shown in the menu', text().includes('riya@example')); await signOut();
     await signIn('omar', '#/live/t1'); await wait('closed', () => text().includes('This trip is closed')); ck('others cannot open the trip', !$('#map')); await signOut();
   } catch (e) { log.push('STOPPED ' + e.message); }
   OscillatorNode.prototype.start = start;

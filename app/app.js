@@ -3,6 +3,7 @@ import * as A from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import * as D from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { ROAD, STOP_AT } from './road.js?v=1';
 import { PLACES, cityKm, cityMin, straight } from './city.js?v=1';
+import { PER_KM, total, show, vehicles, drawCertificate } from './green.js?v=1';
 import { GOOGLE_MAPS_KEY } from './config.js?v=1';
 
 // On this laptop the app only ever talks to Firebase's local test tools, never the real project.
@@ -413,6 +414,7 @@ const signInPage = () => `
     <li><h3>Go now or plan ahead</h3><p>See who is live between any two places, or pick a day and see planned rides.</p></li>
     <li><h3>Ask for a seat</h3><p>The driver accepts or declines, or offers you one first. Once accepted, a ride chat opens so you can agree where to meet.</p></li>
     <li><h3>Ride, pay, rate</h3><p>Pay your share straight to the driver. Afterwards you rate each other.</p></li></ol></section>
+  <section class="why"><h2>${icon('leaf')}One shared seat, one less vehicle on the road</h2><p>Every finished trip adds to your green savings: vehicle trips avoided, petrol and CO₂. Share your certificate when you're proud of it.</p></section>
   <section><h2>Before you get in</h2><ul class="safe">
     <li>${icon('lock')}<div><h3>Your number stays hidden</h3><p>Chat first. Share your number only if you want to.</p></div></li>
     <li>${icon('share')}<div><h3>Share your trip</h3><p>Send the driver, vehicle and arrival time to someone at home.</p></div></li>
@@ -531,7 +533,7 @@ function askedPanel(q) {
   let body = '';
   if (s === 'pending') body = soon ? `<p>${name} hasn't answered yet.</p><button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Cancel request</button>` : `<p>${name} didn't answer in time.</p>`;
   if (s === 'invited') body = soon ? `<p>${name} is on the way and offers you a seat. ${r ? `${kind(r)}, ${esc(r.model)}.` : ''} ${rating(q.driver)}</p><div class="actions"><button type="button" class="btn" data-act="take" data-id="${q.id}">Take the seat</button><button type="button" class="btn plain" data-act="cancel" data-id="${q.id}">No thanks</button></div>${safety(q.driver, q.driverName, q.rideId)}` : '<p>This offer has run out.</p>';
-  if (s === 'accepted') body = contactBox(q) + `<div class="actions">${r ? liveLink(r) : ''}${chatOn(r) ? chatLink('chat/' + q.rideId, 'Open chat') : ''}${lostLink(q)}${soon && !['riding', 'done'].includes(q.step) ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Give up my seat</button>` : ''}</div>${safeLinks(q, r)}${rateBox(q)}`;
+  if (s === 'accepted') body = contactBox(q) + `<div class="actions">${r ? liveLink(r) : ''}${chatOn(r) ? chatLink('chat/' + q.rideId, 'Open chat') : ''}${lostLink(q)}${soon && !['riding', 'done'].includes(q.step) ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Give up my seat</button>` : ''}</div>${safeLinks(q, r)}${greenLine(q)}${rateBox(q)}`;
   return `<div class="panel"><div class="sign-row"><h3>${r ? `<a href="#/ride/${q.rideId}">To ${q.drop != null ? spot(r, q.drop) : ends(r)[1]} with ${name}</a>` : `Ride with ${name}`}</h3>${s === 'accepted' ? stepTag(q) : statusTag(s)}</div>
     <p class="when">${r ? `${fmtDay(start(q))}, ${fmtTime(at(r, q.stop))} at ${spot(r, q.stop)}${q.drop != null ? ` to ${spot(r, q.drop)}` : ''}, ₹${fare(r, q.stop, q.drop)}` : fmtDay(start(q))}</p>${r && q.come && live(q) ? `<p class="soft">${icon('pin')} ${s === 'accepted' ? `${name} is coming to your pin.` : `You asked ${name} to come to your pin.`}</p>` : ''}${body}</div>`;
 }
@@ -539,7 +541,7 @@ function riderPanel(q, r) {
   const full = r.taken >= r.seats;
   const body = q.status === 'pending' ? `<div class="actions">${full ? '<p>No seats left.</p>' : `<button type="button" class="btn" data-act="accept" data-id="${q.id}">Accept</button>`}<button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Decline</button></div>`
     : q.status === 'invited' ? `<div class="actions"><p>${esc(q.riderName)} hasn't answered yet.</p><button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Take back the offer</button></div>`
-    : contactBox(q) + `<div class="actions">${lostLink(q)}${gone(r) || ['riding', 'done'].includes(q.step) ? '' : `<button type="button" class="btn danger" data-act="decline" data-id="${q.id}">Remove from ride</button>`}</div>${rateBox(q)}`;
+    : contactBox(q) + `<div class="actions">${lostLink(q)}${gone(r) || ['riding', 'done'].includes(q.step) ? '' : `<button type="button" class="btn danger" data-act="decline" data-id="${q.id}">Remove from ride</button>`}</div>${greenLine(q)}${rateBox(q)}`;
   return `<div class="panel"><div class="sign-row">${person(q.rider, q.riderName)}${stepTag(q)}</div><p>${fmtTime(at(r, q.stop))} at ${spot(r, q.stop)}${q.drop != null ? ` to ${spot(r, q.drop)}, ₹${fare(r, q.stop, q.drop)}` : ''}</p>${askedCome(q, r)}${body}</div>${safety(q.rider, q.riderName, q.rideId)}`;
 }
 
@@ -670,7 +672,7 @@ function driverTrip(r, soon) {
     ${riders.map(q => {
       const [a, b] = legOf(q, r), name = esc(q.riderName);
       return `<div class="panel"><div class="sign-row">${person(q.rider, q.riderName)}${stepTag(q)}</div><p>${spot(r, a)} to ${spot(r, b)}, ₹${fare(r, q.stop, q.drop)}</p>${['riding', 'done'].includes(q.step) ? '' : askedCome(q, r)}
-        ${q.step === 'done' ? '<p>Dropped off. You can rate them in My trips after the expected arrival.</p>' : `<p class="soft">${q.step === 'riding' ? etaText(r, b, at(r, b), 'Reaching') : q.step === 'here' ? 'You told them you have arrived.' : etaText(r, a, at(r, a), 'At pickup', pinOf(q))}</p>`}
+        ${q.step === 'done' ? '<p>Dropped off. You can rate them in My trips after the expected arrival.</p>' + greenLine(q) : `<p class="soft">${q.step === 'riding' ? etaText(r, b, at(r, b), 'Reaching') : q.step === 'here' ? 'You told them you have arrived.' : etaText(r, a, at(r, a), 'At pickup', pinOf(q))}</p>`}
         ${soon || q.step === 'done' ? '' : q.step === 'riding' ? `<button type="button" class="btn" data-act="step" data-id="${q.id}" data-to="done">Dropped off</button>`
         : `${q.step === 'here' ? '' : `<button type="button" class="btn plain" data-act="step" data-id="${q.id}" data-to="here">I've arrived at pickup</button>`}
           <form data-form="otp" data-id="${q.id}" novalidate><div class="field"><label for="otp-${q.id}">${name}'s 4-digit code</label><div class="say"><input id="otp-${q.id}" name="otp" type="text" inputmode="numeric" maxlength="4" autocomplete="off"><button class="btn">Start ride</button></div></div>${error}</form>`}
@@ -1024,15 +1026,59 @@ function editPage(id) {
     ${error}<button class="btn wide">Save changes</button></form>`;
 }
 const usesPassword = () => user.providerData.some(p => p.providerId === 'password');
-const accountPage = () => `<h1 class="sr">Account</h1>
-  <div class="profile">${avatar(profile.name, true)}<div><h2>${esc(profile.name)}</h2><p>${rating(user.uid)}</p><p class="soft">${esc(user.email)}<br>Member since ${fmtDay(profile.createdAt?.toDate?.() ?? new Date(), { month: 'long', year: 'numeric' })}</p></div></div>
-  <div class="cols"><div><h2>Your details</h2>${profileForm(profile, false)}</div>
-  <div><section><h2>More</h2><div class="menu">${admin ? `<a href="#/stats">${icon('road')}Weekly count</a>` : ''}<a href="#/privacy">${icon('shield')}Privacy and safety</a><button type="button" data-act="signout">${icon('out')}Sign out</button></div></section>
+const row = (href, ic, title, sub = '') => `<a href="${href}">${icon(ic)}<span>${title}${sub ? `<span class="soft">${sub}</span>` : ''}</span>${icon('next')}</a>`;
+const accountPage = () => { const sum = total(greens()); return `<h1 class="sr">Account</h1>
+  <div class="profile menu"><a href="#/details">${avatar(profile.name)}<span><strong>${esc(profile.name)}</strong><span class="soft">${esc(user.email)}</span></span>${icon('next')}</a>
+    <a href="#/score">${scores.get(user.uid)?.count >= 3 ? '' : icon('star')}<span>${rating(user.uid)}<span class="soft">My rating</span></span>${icon('next')}</a></div>
+  <a class="green" href="#/green"><span class="soft">${icon('leaf')}My green savings</span><strong>${show(sum.co2)} kg <span>CO₂ saved</span></strong>
+    <span>${sum.count ? `${vehicles(sum.count)} off the road. Level:&nbsp;${sum.level}` : 'Share your first ride to start your certificate'}</span>${icon('next')}</a>
+  <div class="menu">${row('#/trips', 'trips', 'My trips')}${row('#/details', 'rupee', 'UPI ID for cost sharing', profile.upi ? esc(profile.upi) : 'Not added')}${row('#/privacy', 'shield', 'Privacy and safety')}${admin ? row('#/stats', 'road', 'Weekly count') : ''}<button type="button" data-act="signout">${icon('out')}Sign out</button></div>
   ${blocks.length ? `<section><h2>People you blocked</h2>${blocks.map(b => `<div class="panel sign-row"><span>${esc([...asked, ...incoming].flatMap(q => [[q.driver, q.driverName], [q.rider, q.riderName]]).find(x => x[0] === b.who)?.[1] || 'Member')}</span><button type="button" class="btn plain" data-act="unblock" data-id="${b.id}">Unblock</button></div>`).join('')}</section>` : ''}
   <details class="panel"><summary>Delete my account</summary><form data-form="delete" novalidate>
-    <p>This cancels your upcoming rides and seats, then deletes your profile, rides and requests. It can't be undone.</p>
+    <p>This cancels your upcoming rides and seats, then deletes your profile, rides, requests and green savings. It can't be undone.</p>
     ${usesPassword() ? field('delpass', 'Your password', 'password', 'autocomplete="current-password"') : '<p>Google will ask you to confirm it\'s you.</p>'}
-    ${error}<button class="btn danger">Delete my account</button></form></details></div></div>`;
+    ${error}<button class="btn danger">Delete my account</button></form></details>`; };
+const toAccount = '<a class="back" href="#/account">Back to Account</a>';
+const detailsPage = () => `${toAccount}<h1>Your details</h1><p class="soft">${esc(user.email)}. Member since ${fmtDay(profile.createdAt?.toDate?.() ?? new Date(), { month: 'long', year: 'numeric' })}.</p>${profileForm(profile, false)}`;
+const scorePage = () => `${toAccount}<h1>My rating</h1><div class="panel score">${rating(user.uid)}${scores.get(user.uid)?.count >= 3 ? '' : '<p class="soft">Your stars show after 3 ratings.</p>'}</div>
+  <div class="prose"><h2>How it is worked out</h2><p>After a ride, drivers and riders can rate each other from 1 to 5 stars. Your rating is the average of all of them. You never see who gave which rating, and nor does anyone else in the app.</p>
+  <h2>How to keep it high</h2><ul><li>Be at the pickup a few minutes early.</li><li>Use the ride chat if you are late or can't find the place.</li><li>Cancel early if your plan changes, so the seat isn't wasted.</li><li>Settle the cost share before you get down.</li><li>Drivers: drive calmly and keep to the route you posted.</li></ul></div>`;
+
+/* ---------- green savings ---------- */
+// Only trips the driver marked as dropped off count, and that needs the rider's pickup code first.
+// Worked out on this phone from the member's own trips. The rider and the driver each see the same trip.
+function greens() {
+  return [...asked, ...incoming].filter(q => q.step === 'done' && statusOf(q) === 'accepted').flatMap(q => {
+    const r = rideBy(q.rideId); if (!r) return [];
+    const [a, b] = legOf(q, r), way = isCity(r) ? cityKm(a, b) : Math.abs(STOP_KM[a] - STOP_KM[b]);
+    const km = Math.max(0, way - (q.come || 0) / 10 * 2); // coming to the rider's pin and back is extra driving
+    return [{ id: q.id, km, co2: km * PER_KM[r.vehicle], vehicle: r.vehicle, date: start(q), who: other(q)[1], route: `${spot(r, a)} to ${spot(r, b)}` }];
+  }).sort((a, b) => b.date - a.date);
+}
+const greenLine = q => { const t = q.step === 'done' && greens().find(x => x.id === q.id); return t ? `<p class="saved">${icon('leaf')}<a href="#/green">${show(t.co2)} kg CO₂ saved by sharing</a></p>` : ''; };
+function greenPage() {
+  const trips = greens(), sum = total(trips), how = `<div class="prose"><h2>How we count</h2><p>Each shared seat counts as one vehicle trip that didn't happen: a car trip if you shared a car, a two-wheeler trip if you shared a bike. A driver with 3 riders saves 3.</p>
+    <p>We use ${PER_KM.car} kg of CO₂ per km for a petrol car and ${PER_KM.bike} kg for a two-wheeler, from the <a href="https://indiaghgp.org/transport-emission-factors" target="_blank" rel="noopener">India GHG Program</a>. If the driver came to a pin, that extra distance is taken off.</p>
+    <p class="soft">This is an estimate. If the rider would have taken a bus or the metro, the real saving is smaller. The same trip shows for both the driver and the rider, so don't add two members together. It isn't an official carbon credit and has no money value.</p></div>`;
+  if (!trips.length) return `${toAccount}<h1>My green savings</h1><div class="empty">${icon('leaf')}<h2>Nothing saved yet</h2><p>Every ride you share keeps a vehicle off the road. Finish one shared trip and your certificate starts here.</p>
+    <p class="soft">A trip counts when the driver enters the rider's pickup code and taps Dropped off on the Live trip page.</p><a class="btn" href="#/find">Find a ride</a></div>${how}`;
+  return `${toAccount}<h1>My green savings</h1>
+  <div class="green big"><strong>${show(sum.co2)} kg <span>CO₂ saved</span></strong><span>Level: ${sum.level}</span><progress max="1" value="${sum.part}" aria-label="Progress to the next level"></progress>${sum.next ? `<span>${show(Math.max(.1, sum.next.left))} kg to ${sum.next.name}</span>` : ''}
+    <ul><li><b>${sum.count}</b>${sum.count === 1 ? 'vehicle trip' : 'vehicle trips'} off the road</li><li><b>${show(sum.km)}</b>km shared</li><li><b>${show(sum.litres)}</b>litres of petrol saved</li></ul></div>
+  <section><h2>Your certificate</h2><canvas id="cert" width="1200" height="850" role="img" aria-label="Green certificate for ${esc(profile.name)}: about ${show(sum.co2)} kg of CO₂ saved"></canvas>
+    <div class="actions"><button type="button" class="btn" data-act="shareCert">${icon('share')}Share</button><button type="button" class="btn plain" data-act="saveCert">Download picture</button></div></section>
+  <section><h2>Trips that counted</h2><ul class="counted">${trips.slice(0, 30).map(t => `<li>${icon(t.vehicle)}<span>${esc(t.route)}<span class="soft">${fmtDay(t.date)} with ${esc(t.who)}, ${show(t.km)} km</span></span><b>${show(t.co2)} kg</b></li>`).join('')}</ul>${trips.length > 30 ? `<p class="soft after">And ${trips.length - 30} older trips.</p>` : ''}</section>${how}`;
+}
+function drawCert() {
+  const canvas = $('#cert'); if (!canvas) return;
+  const trips = greens(), day = d => fmtDay(d, { day: 'numeric', month: 'long', year: 'numeric' }); if (!trips.length) return;
+  drawCertificate(canvas, { name: profile.name, sum: total(trips), from: day(trips.at(-1).date), to: day(trips[0].date), dots: PLACES.map(p => [(p[2] - 78.25) / .45, (17.59 - p[1]) / .405]) }).catch(console.error);
+}
+const certFile = () => new Promise((ok, no) => $('#cert').toBlob(b => b ? ok(new File([b], 'green-certificate.png', { type: 'image/png' })) : no(Error('No picture')), 'image/png'));
+function saveFile(file) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); toast('Certificate downloaded');
+}
 
 /* ---------- weekly count, organisers only ---------- */
 // Weeks run Monday to Sunday in India time, and a ride counts in the week it runs.
@@ -1070,12 +1116,13 @@ const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? '
   <h2>What we store</h2><ul><li>Your email, name, mobile number, optional UPI ID and usual stop</li><li>Rides you offer, seats you ask for, and "I need a ride" posts</li><li>Chat messages, ratings, people you block, and reports you send</li></ul>
   <h2>Who can see it</h2><ul><li><strong>All signed-in members:</strong> your name, your average rating and the details of rides you offer, including the stops and time of a live ride.</li><li><strong>If you tap Tell drivers I need a ride:</strong> every signed-in member can see your name and the two places you chose for 30 minutes, including someone you blocked. They can't offer you a seat or message you. It uses the places you choose, not your phone's location.</li><li><strong>A driver and a rider they accept:</strong> the rider sees the driver's UPI ID. Each sees the other's mobile number only if its owner taps Share my number. The app hides both again two days after the ride, or if the seat is cancelled. Someone may still have saved them.</li><li><strong>Live location:</strong> off until a driver taps Share my location on a ride. Then only that ride's accepted riders see it, until they are dropped off or 1 hour after the expected arrival. We keep only the latest position. It is deleted when sharing stops, or when the driver next opens the app if the page was closed. </li><li><strong>Your pins:</strong> an exact spot you search for, tap on the map or set with Use my location stays on your phone. Others see only the closest place in our list. If you tick Ask the driver to come to my pin, drivers see roughly how far it is from that place, and only the driver who has accepted you sees the exact spot, until you are dropped off or 4 hours after the start. We delete it when the seat is cancelled, or when you next open the app after the ride.</li><li><strong>Pickup code:</strong> only the rider sees it, until the driver enters it.</li><li><strong>Ride chat:</strong> the driver and every accepted rider on that ride, including messages sent before they joined. It closes 1 hour after the expected arrival.</li><li><strong>Lost item chat:</strong> only that rider and driver, until 2 days after the ride started.</li><li><strong>The organiser:</strong> can see stored data, including chats, to run the trial and look into reports. If you report a lost item, we may call or email you about it.</li></ul>
   <p>Data is stored with Google Firebase, with the database in Mumbai. We don't sell it or use it for ads. The map pictures come from OpenStreetMap, which sees your internet address and the area shown, but not your name or account. Building search and street names come from Photon, a free service by komoot in Germany. It sees your internet address and the words you type in a place box, or the position of a pin you drop, but not your name or account. If you tap a Google Maps button, Google Maps opens with the pickup and drop places of that trip.</p>
+  <h2>Green savings</h2><p>Your phone works these out from your own finished trips. Other members can't see your total. Your certificate shows your name, so only people you send it to will see it. If someone you travelled with deletes their account, that trip goes away and your total drops.</p>
   <h2>Deleting your data</h2><p>Open Account, then Delete my account. This removes your login, profile, rides, requests, "I need a ride" post, messages and block list. Until then, closed chats are hidden from members but stay stored. An old "I need a ride" post stays stored until you next open the app. Ratings you gave others stay, without your name. Reports are kept so the organiser can act on them.</p>
   <h2>Stay safe</h2><ul><li>We check email addresses, not identity, driving licences or insurance. Check these yourself.</li><li>Match the vehicle and the person before you get in, and tell someone your trip.</li><li>Always wear a helmet on a bike and a seat belt in a car.</li><li>Pay only your share of the cost, and never share an OTP or UPI PIN.</li><li>In an emergency, call 112.</li></ul>
   <h2>Contact us</h2><p><a href="https://docs.google.com/forms/d/e/1FAIpQLSf5XH9nvq8C1sdfW0qli-xMZK4OIeT_RVnFNqsGV2Gc1DRPIA/viewform?usp=pp_url&amp;entry.1445519483=Question+or+problem:+" target="_blank" rel="noopener">Send a message with our Google Form</a>. Write it in the box that starts with "Question or problem". The form also asks a few short questions about your travel.</p><p>For a reply, add your WhatsApp number at the end of the form. Only the organiser sees it.</p></div>`;
 
 /* ---------- drawing ---------- */
-const PAGES = { find: findPage, now: nowPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, chat: chatPage, live: livePage, lost: lostPage, account: accountPage, stats: statsPage };
+const PAGES = { find: findPage, now: nowPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, chat: chatPage, live: livePage, lost: lostPage, account: accountPage, details: detailsPage, score: scorePage, green: greenPage, stats: statsPage };
 let ready = false, drawn = '';
 function render(moved) {
   const [name, ...args] = location.hash.replace(/^#\//, '').split('/').filter(Boolean);
@@ -1091,10 +1138,10 @@ function render(moved) {
   else html = PAGES[page](...args);
   $('#app').innerHTML = html; drawn = signedUp && name !== 'privacy' ? page : '';
   drawToggle(['now', 'find', 'post'].includes(drawn)); $('.tabs').hidden = !signedUp; document.body.dataset.page = name === 'privacy' ? 'privacy' : drawn || (ready && !user ? 'welcome' : 'setup');
-  const tab = { ride: 'find', edit: 'trips', chat: 'trips', live: 'trips', lost: 'trips', stats: 'account' }[page] || page;
+  const tab = { ride: 'find', edit: 'trips', chat: 'trips', live: 'trips', lost: 'trips', stats: 'account', details: 'account', score: 'account', green: 'account' }[page] || page;
   document.querySelectorAll('.tabs a').forEach(a => signedUp && name !== 'privacy' && a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (map && !map.box.isConnected) { map.close(); map = null; }
-  drawMessages(); drawTrip(); badge(); drawPick();
+  drawMessages(); drawTrip(); badge(); drawPick(); drawCert();
   const form = $('[data-form=post]'); if (form) syncPost(form);
   const cityForm = $('[data-form=postCity]'); if (cityForm) syncCity(cityForm, true);
   if (moved) { scrollTo(0, 0); $('#app').focus({ preventScroll: true }); }
@@ -1107,7 +1154,7 @@ function refresh() {
   if (drawn === 'now' && $('#now')?.dataset.key === nowKey()) { drawLive(); badge(); return; }
   const k = $('#msgs')?.dataset.key;
   if (k && feeds.has(k)) { drawMessages(); badge(); return; }
-  if (['post', 'edit', 'account'].includes(drawn) || $('#app details[open]') || $('#app .stars input:checked') || document.activeElement?.matches('#rstop, #k-from, #k-to') || $('.picker input[aria-expanded=true]')) {
+  if (['post', 'edit', 'details'].includes(drawn) || $('#app details[open]') || $('#app .stars input:checked') || document.activeElement?.matches('#rstop, #k-from, #k-to') || $('.picker input[aria-expanded=true]')) {
     badge(); return;
   }
   render();
@@ -1304,6 +1351,12 @@ const slow = {
     const q = accepted().find(x => x.id === d.id), phone = d.on ? profile.phone : '', driving = q.driver === user.uid;
     await D.setDoc(D.doc(reqRef(q.id), 'private', driving ? 'driver' : 'rider'), driving ? { phone, upi: profile.upi } : { phone });
     toast(d.on ? `${other(q)[1]} can now see your number` : 'Your number is hidden');
+  },
+  async saveCert() { saveFile(await certFile()); },
+  async shareCert() {
+    const file = await certFile();
+    if (!navigator.canShare?.({ files: [file] })) return saveFile(file);
+    try { await navigator.share({ files: [file], text: 'My green certificate from Hyderabad Pool: https://adibatla-pool.web.app' }); } catch (e) { if (e.name !== 'AbortError') throw e; }
   },
   async shareTrip(d) {
     const q = asked.find(x => x.id === d.id), r = rideBy(q.rideId), out = r.dir === 'out', stop = spot(r, q.stop);
