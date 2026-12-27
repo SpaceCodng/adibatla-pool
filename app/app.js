@@ -221,7 +221,7 @@ document.addEventListener('keydown', e => {
 });
 
 function cityFind() {
-  return `<div class="find"><div class="search"><div class="sign"><div><h1><span class="to">Anywhere in Hyderabad</span></h1>${cityPickers('Pick me up at', 'Drop me at', true)}</div></div></div>
+  return `<div class="find"><div class="search"><div class="sign"><div><h1><span class="to">Where are you going?</span></h1>${cityPickers('Pick me up at', 'Drop me at', true)}</div></div></div>
   <div class="results" id="cityfound">${cityResults()}</div></div>`;
 }
 function cityResults() {
@@ -382,10 +382,19 @@ function badge() {
 const field = (id, label, type, attrs = '', hint = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" ${attrs}>${hint ? `<p class="soft">${hint}</p>` : ''}</div>`;
 const error = '<p class="error" role="alert"></p>';
 let joining = false;
+// Every pickup place at its real position, with the LB Nagar to Adibatla road.
+let net = '';
+function network() {
+  if (net) return net;
+  const pt = ([lat, lng]) => [Math.round((lng - 78.25) * 9550) / 10, Math.round((17.59 - lat) * 10000) / 10], pts = PLACES.map(p => pt(p.slice(1, 3)));
+  const names = { 'Miyapur Metro': 'Miyapur', 'HITEC City Metro': 'HITEC City', 'Secunderabad Station': 'Secunderabad', Charminar: 'Charminar', 'LB Nagar Metro': 'LB Nagar', 'RGI Airport': 'Airport', 'Adibatla IT corridor': 'Adibatla' };
+  return net = `<svg class="net" viewBox="0 0 430 405" role="img" aria-label="Map of ${PLACES.length} pickup places across Hyderabad"><path d="M${ROAD.map(pt).join('L')}"/>
+    ${PLACES.map((p, i) => `<circle class="${names[p[0]] ? 'big' : ''}" cx="${pts[i][0]}" cy="${pts[i][1]}" r="${names[p[0]] ? 6 : 3.2}"/>`).join('')}${PLACES.map((p, i) => names[p[0]] ? `<text ${/^(Char|Adi)/.test(p[0]) ? `text-anchor="end" x="${pts[i][0] - 10}"` : `x="${pts[i][0] + 10}"`} y="${pts[i][1] + 5}">${names[p[0]]}</text>` : '').join('')}</svg>`;
+}
 const signInPage = () => `
   <div class="hero"><div class="pitch"><h1>Going across Hyderabad? Share the ride.</h1>
     <p>For office, college, shopping or home. Find someone going your way, leaving right now or later. Everyone splits the petrol.</p>
-    <ul class="facts"><li><strong>${PLACES.length}</strong> pickup places across the city</li><li><strong>₹${cityMax('car', 3, 63, 42)}</strong> the most a car seat can cost, LB Nagar to HITEC City</li><li><strong>₹0</strong> taken by us</li></ul></div>
+    <p class="facts">${PLACES.length} pickup places. Up to ₹${cityMax('car', 3, 63, 42)} a seat from LB Nagar to HITEC City. We take nothing.</p></div>
   <div class="panel login">
     <h2>${joining ? 'Create your account' : 'Sign in'}</h2>
     <button type="button" class="btn plain wide" data-act="google">Continue with Google</button>
@@ -397,7 +406,7 @@ const signInPage = () => `
     </form>
     <div class="links"><button type="button" class="linkish" data-act="mode">${joining ? 'I already have an account' : 'New here? Create an account'}</button>
     ${joining ? '' : '<button type="button" class="linkish" data-act="forgot">I forgot my password</button>'}</div>
-  </div></div>
+  </div>${network()}</div>
   <section><h2>LB Nagar to Adibatla has its own section</h2><p class="soft">${STOPS.length} fixed stops on one road, up to ₹${MAX_COST.car} by car. Minutes are approximate, from LB Nagar Metro.</p>
     <ol class="road">${STOPS.map(x => `<li><strong>${x.name}</strong><span>${x.min ? x.min + ' min' : 'Start'}</span></li>`).join('')}</ol></section>
   <section><h2>How it works</h2><ol class="steps">
@@ -718,8 +727,8 @@ function newMap(L, box) {
 }
 async function leafletMap(box, r, points, line) {
   const L = await leaflet(), m = newMap(L, box); let car = null;
-  if (line) L.polyline(line, { color: '#0b5a3a', weight: 5, opacity: .8 }).addTo(m);
-  for (const p of points) L.circleMarker(p.at, { radius: p.key ? 9 : 5, color: '#0b5a3a', weight: 3, fillColor: p.key ? '#f8c81c' : '#fff', fillOpacity: 1 }).addTo(m)
+  if (line) L.polyline(line, { color: '#15171a', weight: 5, opacity: .8 }).addTo(m);
+  for (const p of points) L.circleMarker(p.at, { radius: p.key ? 9 : 5, color: '#15171a', weight: 3, fillColor: p.key ? '#f8c81c' : '#fff', fillOpacity: 1 }).addTo(m)
     .bindTooltip(p.name, { permanent: p.key, direction: p.left ? 'left' : 'right', offset: [p.left ? -8 : 8, 0] });
   m.fitBounds(points.filter(p => p.key).map(p => p.at), { maxZoom: 15, paddingTopLeft: [110, 30], paddingBottomRight: [130, 30] });
   return { close: () => m.remove(), move(s) {
@@ -735,9 +744,9 @@ async function googleMap(box, r, points, line) {
   const ll = ([lat, lng]) => ({ lat, lng }), m = new Map(box, { center: ll(points[0].at), zoom: 12, streetViewControl: false, mapTypeControl: false, gestureHandling: 'cooperative' }), view = new LatLngBounds();
   let car = null;
   new TrafficLayer().setMap(m);
-  if (line) new Polyline({ path: line.map(ll), strokeColor: '#0b5a3a', strokeWeight: 5, strokeOpacity: .8, map: m });
+  if (line) new Polyline({ path: line.map(ll), strokeColor: '#15171a', strokeWeight: 5, strokeOpacity: .8, map: m });
   for (const p of points) {
-    const mark = new Marker({ map: m, position: ll(p.at), title: p.name, icon: { path: SymbolPath.CIRCLE, scale: p.key ? 9 : 5, strokeColor: '#0b5a3a', strokeWeight: 3, fillColor: p.key ? '#f8c81c' : '#fff', fillOpacity: 1 } });
+    const mark = new Marker({ map: m, position: ll(p.at), title: p.name, icon: { path: SymbolPath.CIRCLE, scale: p.key ? 9 : 5, strokeColor: '#15171a', strokeWeight: 3, fillColor: p.key ? '#f8c81c' : '#fff', fillOpacity: 1 } });
     if (p.key) { view.extend(ll(p.at)); const w = new InfoWindow({ content: Object.assign(document.createElement('span'), { textContent: p.name }) }); mark.addListener('click', () => w.open({ map: m, anchor: mark })); }
   }
   m.fitBounds(view, 50);
@@ -793,14 +802,14 @@ async function drawPick(quiet) {
   if (drawn === 'now') for (const o of drive ? wanted.filter(w => isCity(w) === city && fresh(w) && w.id !== user.uid && !isBlocked(w.id)) : rides.filter(r => isNow(r) && isCity(r) === city && soon(r) && !gone(r) && !isBlocked(r.driver) && r.driver !== user.uid)) crowd.set(o.from, (crowd.get(o.from) || 0) + 1);
   const key = JSON.stringify([city, drawn, drive, !!busy, spots, [...crowd]]); if (key === pick.key && !(quiet === true)) return;
   pick.key = key; pick.layer.clearLayers(); m.invalidateSize({ animate: false }); // it may have been hidden until now
-  const add = o => o.addTo(pick.layer), line = (a, dash) => add(L.polyline(a, { color: '#0b5a3a', weight: dash ? 3 : 4, opacity: .8, dashArray: dash ? '2 7' : null, interactive: false }));
-  if (!city) { line(ROAD); STOP_AT.forEach((p, i) => add(L.circleMarker(p, { radius: 5, color: '#0b5a3a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(STOPS[i].name))); }
+  const add = o => o.addTo(pick.layer), line = (a, dash) => add(L.polyline(a, { color: '#15171a', weight: dash ? 3 : 4, opacity: .8, dashArray: dash ? '2 7' : null, interactive: false }));
+  if (!city) { line(ROAD); STOP_AT.forEach((p, i) => add(L.circleMarker(p, { radius: 5, color: '#15171a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(STOPS[i].name))); }
   for (const [i, n] of crowd) { const p = spotAt({ area: city && 'city' }, i), what = drive ? n === 1 ? 'rider waits' : 'riders wait' : n === 1 ? 'driver starts' : 'drivers start'; add(L.marker(p, { icon: L.divIcon({ className: 'carpin', html: icon(drive ? 'person' : 'car') + (n > 1 ? `<b>${n}</b>` : ''), iconSize: [36, 36] }), alt: `${n} ${what} at ${spot({ area: city && 'city' }, i)}` }).bindTooltip(`${n} ${what} at ${spot({ area: city && 'city' }, i)}`)); }
   const mid = k => spots[k].meet || spots[k].at;
   if (city && spots.from && spots.to) line([mid('from'), mid('to')]);
   for (const k of ['from', 'to']) if (spots[k]) {
     const { at: p, meet } = spots[k];
-    if (meet) { line([p, meet], true); add(L.circleMarker(meet, { radius: 7, color: '#0b5a3a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(PLACES[x[k]][0], { direction: 'bottom' })); }
+    if (meet) { line([p, meet], true); add(L.circleMarker(meet, { radius: 7, color: '#15171a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(PLACES[x[k]][0], { direction: 'bottom' })); }
     const mark = add(L.marker(p, { draggable: city && !busy, zIndexOffset: 500, alt: names[k], keyboard: false, icon: L.divIcon({ className: `pinmark ${k}`, html: `<span>${names[k]}</span><i></i><b></b>`, iconSize: [90, 54], iconAnchor: [45, 47] }) }));
     mark.on('dragend', () => { const t = mark.getLatLng(); side = k; dropPin(k, [t.lat, t.lng]); });
   }
