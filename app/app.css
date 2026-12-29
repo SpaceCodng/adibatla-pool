@@ -244,8 +244,8 @@ summary { cursor: pointer; min-height: 28px; font-weight: 600; }
 .choice.pick { display: grid; grid-template-columns: repeat(4, auto); } .pick span { min-width: 0; padding: 0 8px; border-color: var(--line); border-radius: 99px; font-weight: 600; white-space: nowrap; }
 /* What will be posted, and the button. It stays in view above the tabs. */
 .save { position: sticky; z-index: 3; bottom: 0; display: grid; gap: 8px; margin: 20px -16px 0 !important; padding: 10px 16px 14px; border-top: 1px solid var(--line); background: #fff; } #sum { text-align: center; font-size: 15px; } .save .error { text-align: center; }
-@media (max-width: 759px) { .save { bottom: calc(62px + env(safe-area-inset-bottom)); } [data-page=post] main { padding-bottom: 62px !important; } }
-html:has([data-page=post]) { scroll-padding-bottom: 200px; }
+@media (max-width: 759px) { .save { bottom: calc(62px + env(safe-area-inset-bottom)); } :is([data-page=post], [data-page=edit]:has(.offer)) main { padding-bottom: 62px !important; } }
+html:has(.offer) { scroll-padding-bottom: 200px; }
 
 /* ---------- chat, privacy, count ---------- */
 .chat ul { list-style: none; margin: 0; padding: 0 2px 4px; display: flex; flex-direction: column; gap: 12px; min-height: 180px; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }

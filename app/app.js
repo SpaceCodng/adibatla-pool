@@ -31,6 +31,7 @@ const now = D.serverTimestamp;
 const IST = 'Asia/Kolkata', HOUR = 3600e3;
 const dayKey = d => d.toLocaleDateString('en-CA', { timeZone: IST });
 const fmtDay = (d, o = { weekday: 'short', day: 'numeric', month: 'short' }) => d.toLocaleDateString('en-IN', { timeZone: IST, ...o });
+const clock = d => d.toLocaleTimeString('en-GB', { timeZone: IST, hour: '2-digit', minute: '2-digit' }); // for a time box
 const fmtTime = d => d.toLocaleTimeString('en-IN', { timeZone: IST, hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
 const week = () => Array.from({ length: 7 }, (_, i) => new Date(Date.now() + i * 24 * HOUR));
 const start = r => r.startsAt.toDate();
@@ -41,6 +42,10 @@ const at = (r, stop) => new Date(start(r).getTime() + 6e4 * (isNow(r) ? travel(r
 // When a ride (or a request on it) stops taking riders. firestore.rules has the same times.
 const closes = x => { const r = x.rideId ? rideBy(x.rideId) : x; return x.drop != null || isNow(x) ? new Date(Math.min(+start(x) + HOUR / 2, r ? +arrives(r) : Infinity)) : start(x); };
 const gone = x => closes(x) <= new Date();
+// Planned rides and all city rides can be changed until they close. "Ride now" on the Adibatla road is too short-lived for that.
+const canEdit = r => r.status === 'open' && !gone(r) && (!isNow(r) || isCity(r));
+// Nobody has a seat, asked for one or was offered one. Only then can the time, places and price change.
+const isFree = r => !r.taken && !incoming.some(q => q.rideId === r.id && live(q));
 // Chat times. firestore.rules enforces the same ones.
 const arrives = r => new Date(start(r).getTime() + 6e4 * (isNow(r) ? travel(r, r.from, r.to) : mins(r.home, LAST)));
 const chatEnds = r => new Date(arrives(r).getTime() + HOUR);
@@ -176,7 +181,7 @@ function lookUp(input) {
 function openList(input, all, state = 'busy') {
   const list = $(`#${input.id}-list`), found = search(all ? '' : input.value), extra = all ? [] : hits, typing = !all && plain(input.value).length >= 3;
   if (!all && extra.length) found.splice(4); // leave room for buildings
-  const last = state === 'failed' ? `${found.length || extra.length ? 'The wider search did not answer.' : 'The search did not answer. Check your internet, or tap the map to drop a pin.'} <button type="button" class="linkish" data-act="searchAgain">Search again</button>` : typing && state === 'busy' ? 'Searching buildings and streets…' : !found.length && !extra.length ? typing ? 'No such place found. Tap the map to drop a pin there.' : 'Type 3 letters or more.' : '';
+  const last = state === 'failed' ? `${found.length || extra.length ? 'The wider search did not answer.' : `The search did not answer. Check your internet${drawn === 'edit' ? '' : ', or tap the map to drop a pin'}.`} <button type="button" class="linkish" data-act="searchAgain">Search again</button>` : typing && state === 'busy' ? 'Searching buildings and streets…' : !found.length && !extra.length ? typing ? `No such place found.${drawn === 'edit' ? ' Try a nearby area.' : ' Tap the map to drop a pin there.'}` : 'Type 3 letters or more.' : '';
   list.innerHTML = found.map((i, n) => `<li id="${input.id}-${i}" role="option" data-place="${i}" aria-selected="${!n && !all}">${esc(PLACES[i][0])}</li>`).join('')
     + extra.map((h, n) => `<li id="${input.id}-h${n}" role="option" data-hit="${n}" aria-selected="${!n && !found.length}">${esc(h.name)}${h.sub ? `<small>${esc(h.sub)}</small>` : ''}</li>`).join('') + (last ? `<li class="soft">${last}</li>` : '');
   list.hidden = false; input.setAttribute('aria-expanded', 'true');
@@ -267,33 +272,36 @@ function cityAskBox(r) {
 }
 const askCost = (r, a, b) => covers(r, a, b) ? `<strong>₹${fare(r, a, b)}</strong> cost share, paid straight to ${esc(r.driverName)}.` : 'Those two places don\'t fit this trip. Choose a drop further along the way.';
 
-function cityPost() {
-  return offerForm('postCity', 'Share a seat on a trip you are already making, anywhere in Hyderabad. Riders going part of the way pay less.', cityPickers('You start at', 'You are going to'), '');
+function cityPost(r) {
+  return offerForm('postCity', 'Share a seat on a trip you are already making, anywhere in Hyderabad. Riders going part of the way pay less.', cityPickers('You start at', 'You are going to'), '', r);
 }
 function syncCity(f, reset) {
   const bike = f.vehicle.value === 'bike', max = cityMax(f.vehicle.value, +f.seats.value, C.from, C.to);
   $('#f-seats').hidden = bike; $('#f-helmet').hidden = !bike;
-  if (reset || (max && +f.cost.value > max)) f.cost.value = max || '';
+  if ((reset && !f.dataset.id) || (max && +f.cost.value > max)) // a change keeps the driver's own price
+    f.cost.value = max || '';
   $('#h-cost').textContent = max ? `Up to ₹${max} for ${cityKm(C.from, C.to).toFixed(0)} km` : 'Choose places first';
   f.cost.max = max; sumUp(f);
 }
 // A number with a button on each side. It can still be typed.
 const stepper = (name, label, hint, by, attrs) => `<div class="line" id="f-${name}"><label for="${name}">${label}<span class="soft" id="h-${name}">${hint}</span></label><div class="stepper"><button type="button" data-act="bump" data-for="${name}" data-by="-${by}" aria-label="${label}: less">−</button><input id="${name}" name="${name}" type="number" inputmode="numeric" step="1" ${attrs}><button type="button" data-act="bump" data-for="${name}" data-by="${by}" aria-label="${label}: more">+</button></div></div>`;
-function offerForm(form, intro, where, extra) {
-  const days = week().map((d, i) => radio('days', dayKey(d), i ? i === 1 ? 'Tomorrow' : fmtDay(d, { weekday: 'short' }) + ' ' + fmtDay(d, { day: 'numeric' }) : 'Today', false, 'checkbox')).join('');
-  return `<div class="slim">${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">${intro} Leaving in the next 30 minutes? Use Ride now.</p>
-  <form class="offer" data-form="${form}" novalidate>
+// With a ride, the same form changes that ride: one day, and everything filled in.
+function offerForm(form, intro, where, extra, r) {
+  const list = week(), day = r && dayKey(start(r)); if (r && !list.some(d => dayKey(d) === day)) list.push(start(r));
+  const days = list.map((d, i) => radio('days', dayKey(d), i ? i === 1 ? 'Tomorrow' : fmtDay(d, { weekday: 'short' }) + ' ' + fmtDay(d, { day: 'numeric' }) : 'Today', dayKey(d) === day, r ? 'radio' : 'checkbox')).join('');
+  return `<div class="slim">${r ? '<a class="back" href="#/trips">Back to My rides</a><h1>Edit ride</h1><p class="soft">Nobody has asked for a seat yet, so you can change anything.</p>' : `${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">${intro} Leaving in the next 30 minutes? Use Ride now.</p>`}
+  <form class="offer" data-form="${form}" ${r ? `data-id="${r.id}"` : ''} novalidate>
     <h2 class="group">Where</h2>${where}
-    <h2 class="group">When</h2><fieldset><legend class="sr">Days, one or more</legend><div class="choice pick">${days}</div></fieldset>
-    <div class="line"><label for="time">You leave at</label><input id="time" name="time" type="time" value="08:30"></div>
-    <h2 class="group">Seats and price</h2><fieldset><legend class="sr">Vehicle</legend><div class="choice slide">${radio('vehicle', 'car', `${icon('car')} Car`, true)}${radio('vehicle', 'bike', `${icon('bike')} Bike`)}</div></fieldset>
-    ${stepper('seats', 'Seats to offer', 'Leave yourself out', 1, 'min="1" max="6" value="3"')}
-    ${stepper('cost', 'Price per seat', '', 5, `min="0" value="${form === 'post' ? 50 : ''}"`)}
-    ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
-    <label class="check" id="f-helmet"><input type="checkbox" name="helmet"> <span>I carry a spare helmet</span></label>
+    <h2 class="group">When</h2><fieldset><legend class="sr">${r ? 'Day' : 'Days, one or more'}</legend><div class="choice pick">${days}</div></fieldset>
+    <div class="line"><label for="time">You leave at</label><input id="time" name="time" type="time" value="${r ? clock(start(r)) : '08:30'}"></div>
+    <h2 class="group">Seats and price</h2><fieldset><legend class="sr">Vehicle</legend><div class="choice slide">${radio('vehicle', 'car', `${icon('car')} Car`, r?.vehicle !== 'bike')}${radio('vehicle', 'bike', `${icon('bike')} Bike`, r?.vehicle === 'bike')}</div></fieldset>
+    ${stepper('seats', 'Seats to offer', 'Leave yourself out', 1, `min="1" max="6" value="${r?.vehicle === 'car' ? r.seats : 3}"`)}
+    ${stepper('cost', 'Price per seat', '', 5, `min="0" value="${r ? r.cost : form === 'post' ? 50 : ''}"`)}
+    ${field('model', 'Colour and model', 'text', `maxlength="40" placeholder="Grey Swift" value="${esc(r?.model)}"`)}
+    <label class="check" id="f-helmet"><input type="checkbox" name="helmet" ${r?.helmet ? 'checked' : ''}> <span>I carry a spare helmet</span></label>
     <h2 class="group">Good to know (optional)</h2>${extra}
-    ${field('note', 'Note for riders', 'text', `maxlength="120" placeholder="${form === 'post' ? 'Where to meet' : 'Which route you take'}"`, 'All members can read this, so leave out your phone number.')}
-    <div class="save"><p id="sum" class="soft" aria-live="polite"></p>${error}<button class="btn wide">Offer this ride</button></div></form></div>`;
+    ${field('note', 'Note for riders', 'text', `maxlength="120" placeholder="${form === 'post' ? 'Where to meet' : 'Which route you take'}" value="${esc(r?.note)}"`, 'All members can read this, so leave out your phone number.')}
+    <div class="save"><p id="sum" class="soft" aria-live="polite"></p>${error}<button class="btn wide">${r ? 'Save changes' : 'Offer this ride'}</button></div></form></div>`;
 }
 // The line above the button: exactly what will be posted.
 function sumUp(f) {
@@ -539,7 +547,7 @@ function ridePage(id) {
   const q = asked.find(x => x.rideId === id), mine = r.driver === user.uid, left = r.seats - r.taken, out = r.dir === 'out';
   const stop = q && live(q) ? q.stop : Math.max(r.home, F.stop), [from, to] = ends(r), name = esc(r.driverName);
   let box;
-  if (mine) box = `<p>This is your ride.</p><div class="actions"><a class="btn" href="#/trips">See requests</a>${r.status === 'open' && !gone(r) && !isNow(r) ? `<a class="btn plain" href="#/edit/${id}">Edit</a>` : ''}</div>`;
+  if (mine) box = `<p>This is your ride.</p><div class="actions"><a class="btn" href="#/trips">See requests</a>${canEdit(r) ? `<a class="btn plain" href="#/edit/${id}">Edit</a>` : ''}</div>`;
   else if (r.status === 'cancelled') box = `<p>${name} cancelled this ride.</p>`;
   else if (q && q.status !== 'cancelled') box = `<div class="sign-row"><p>Your request</p>${statusTag(statusOf(q))}</div><a class="btn plain" href="#/trips">Open My rides</a>`;
   else if (gone(r)) box = '<p>This ride has already left.</p>';
@@ -1003,7 +1011,7 @@ function tabOfRide(r) {
 }
 function offeredPanel(r) {
   const off = r.status !== 'open', reqs = off ? [] : incoming.filter(q => q.rideId === r.id && (q.status === 'accepted' || (['pending', 'invited'].includes(q.status) && !gone(r)))), [a, b] = ends(r);
-  const edit = !off && !gone(r) && !isNow(r), chat = !off && r.taken > 0 && chatOn(r), editLink = cls => `<a class="${cls}" href="#/edit/${r.id}">Edit</a>`;
+  const edit = canEdit(r), chat = !off && r.taken > 0 && chatOn(r), editLink = cls => `<a class="${cls}" href="#/edit/${r.id}">Edit</a>`;
   const items = (edit && chat ? editLink('linkish') : '') + (canRepeat(r) ? `<button type="button" class="linkish" data-act="repeat" data-id="${r.id}">${icon('repeat')}Offer again on ${fmtDay(nextWeek(r))}</button>` : '') + (off || gone(r) ? '' : redItem('cancelRide', r.id, 'Cancel ride'));
   return `<section class="mine trip">${tripHead(r.id, fmtTime(start(r)), off ? statusTag('ridecancelled') : '<span class="tag">You drive</span>', r.vehicle, `${kind(r)}, ${r.taken} of ${r.seats} seats taken`, a, b)}
     ${foot(isNow(r) && !isCity(r) ? '' : `₹${r.cost} per seat`, chat ? tripButtons(r, chat, '') : edit ? editLink('btn plain') : '', more('More about this ride', items))}
@@ -1107,22 +1115,23 @@ function tidyPins() {
   for (const q of asked) { const r = rideBy(q.rideId); if (q.come && !cleared.has(q.id) && r && !chatOn(r)) { cleared.add(q.id); D.deleteDoc(pinRef(q.id)).catch(console.error); } }
 }
 
-function postPage() {
-  if (area === 'city') return cityPost();
-  return offerForm('post', 'Share a seat on a trip you are already making.', `<fieldset><legend class="sr">Going to</legend><div class="choice slide">${radio('dir', 'out', 'To Adibatla', true)}${radio('dir', 'back', 'To LB Nagar')}</div></fieldset>
-    <div class="line"><label for="p-home" id="l-home">You start at</label><select id="p-home" name="home">${stopOptions(profile.stop)}</select></div>`,
-    field('further', '<span id="l-further">Going further to</span>', 'text', 'maxlength="60" placeholder="Dilsukhnagar, Koti"', 'The price covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.'));
+function postPage() { return area === 'city' ? cityPost() : roadPost(); }
+function roadPost(r) {
+  return offerForm('post', 'Share a seat on a trip you are already making.', `<fieldset><legend class="sr">Going to</legend><div class="choice slide">${radio('dir', 'out', 'To Adibatla', r?.dir !== 'back')}${radio('dir', 'back', 'To LB Nagar', r?.dir === 'back')}</div></fieldset>
+    <div class="line"><label for="p-home" id="l-home">You start at</label><select id="p-home" name="home">${stopOptions(r ? r.home : profile.stop)}</select></div>`,
+    field('further', '<span id="l-further">Going further to</span>', 'text', `maxlength="60" placeholder="Dilsukhnagar, Koti" value="${esc(r?.further)}"`, 'The price covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.'), r);
 }
 function editPage(id) {
   const r = myRides.find(x => x.id === id);
-  if (!r || r.status !== 'open' || gone(r) || isNow(r)) return '<a class="back" href="#/trips">Back to My rides</a><div class="empty"><h1>This ride can\'t be edited</h1></div>';
+  if (!r || !canEdit(r)) return '<a class="back" href="#/trips">Back to My rides</a><div class="empty"><h1>This ride can\'t be edited</h1></div>';
+  if (isFree(r)) { if (!isCity(r)) return roadPost(r); Object.assign(C, { from: r.from, to: r.to }); P.from = P.to = null; return cityPost(r); }
   return `<a class="back" href="#/trips">Back to My rides</a><h1>Edit ride</h1><p>${fmtDay(start(r))}, ${fmtTime(start(r))} to ${ends(r)[1]}, ₹${r.cost}</p>
   <form class="panel" data-form="edit" data-id="${id}" novalidate>${field('model', 'Colour and model', 'text', `maxlength="40" value="${esc(r.model)}"`)}
-    ${r.vehicle === 'car' ? `<div class="field"><label for="seats">Total seats offered</label><select id="seats" name="seats">${[1, 2, 3, 4, 5, 6].filter(n => n >= r.taken && (n <= 4 || r.cost <= MAX_COST.bigCar)).map(n => `<option ${n === r.seats ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`
+    ${r.vehicle === 'car' ? `<div class="field"><label for="seats">Total seats offered</label><select id="seats" name="seats">${[1, 2, 3, 4, 5, 6].filter(n => n >= r.taken && (n <= 4 || r.cost <= (isCity(r) ? cityMax('car', n, r.from, r.to) : MAX_COST.bigCar))).map(n => `<option ${n === r.seats ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`
       : `<label class="check"><input type="checkbox" name="helmet" ${r.helmet ? 'checked' : ''}> <span>I carry a spare helmet</span></label>`}
-    ${r.home === 0 ? `${field('further', `${furtherLabel(r.dir)} (optional)`, 'text', `maxlength="60" placeholder="Dilsukhnagar, Koti" value="${esc(r.further)}"`, 'The cost covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.')}` : ''}
+    ${r.home === 0 && !isCity(r) ? `${field('further', `${furtherLabel(r.dir)} (optional)`, 'text', `maxlength="60" placeholder="Dilsukhnagar, Koti" value="${esc(r.further)}"`, 'The cost covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.')}` : ''}
     ${field('note', 'Note (optional)', 'text', `maxlength="120" value="${esc(r.note)}"`)}
-    <p class="soft">To change the time, stop or cost, cancel this ride and offer a new one. That way riders never get a different deal from the one they asked for.</p>
+    <p class="soft">Someone has a seat or is waiting for an answer, so the time, places and price stay as they are. That way riders never get a different deal from the one they asked for. To change those, cancel this ride and offer a new one.</p>
     ${error}<button class="btn wide">Save changes</button></form>`;
 }
 const usesPassword = () => user.providerData.some(p => p.providerId === 'password');
@@ -1278,7 +1287,7 @@ function refresh() {
   if (drawn === 'chats' && $('#chatlist')) { const html = chatList(), box = $('#chatlist'); if (box.drawn !== html) box.innerHTML = box.drawn = html; badge(); return; }
   const k = $('#msgs')?.dataset.key;
   if (k && feeds.has(k)) { drawMessages(); badge(); return; }
-  if (['post', 'edit', 'details'].includes(drawn) || $('#app details[open]') || $('#app .stars input:checked') || document.activeElement?.matches('#rstop, #k-from, #k-to') || $('.picker input[aria-expanded=true]')) {
+  if ((['post', 'edit', 'details'].includes(drawn) && $('#app form')) || $('#app details[open]') || $('#app .stars input:checked') || document.activeElement?.matches('#rstop, #k-from, #k-to') || $('.picker input[aria-expanded=true]')) {
     badge(); return;
   }
   render();
@@ -1535,9 +1544,9 @@ document.addEventListener('change', e => {
   if (['k-from', 'k-to'].includes(e.target.id)) $('#k-cost').innerHTML = askCost(rideBy($('#k-cost').dataset.id), +$('#k-from').value, +$('#k-to').value);
   const c = e.target.closest('[data-form=postCity]'); if (c && ['vehicle', 'seats'].includes(e.target.name)) syncCity(c, true);
   const f = e.target.closest('[data-form=post]'); if (!f) return;
-  if (e.target.name === 'dir') f.time.value = f.dir.value === 'back' ? '18:00' : '08:30';
-  if (e.target.name === 'vehicle') f.cost.value = f.vehicle.value === 'bike' ? 30 : maxCost('car', +f.seats.value);
-  if (e.target.name === 'seats') f.cost.value = Math.min(f.cost.value, maxCost(f.vehicle.value, +f.seats.value));
+  if (e.target.name === 'dir' && !f.dataset.id) f.time.value = f.dir.value === 'back' ? '18:00' : '08:30';
+  if (e.target.name === 'vehicle' && !f.dataset.id) f.cost.value = f.vehicle.value === 'bike' ? 30 : maxCost('car', +f.seats.value);
+  if (['seats', 'vehicle'].includes(e.target.name)) f.cost.value = Math.min(f.cost.value, maxCost(f.vehicle.value, +f.seats.value));
   syncPost(f);
 });
 
@@ -1545,6 +1554,31 @@ for (const type of ['input', 'change']) document.addEventListener(type, e => { c
 // A message about a mistake goes away as soon as something in that form changes.
 for (const type of ['input', 'change']) document.addEventListener(type, e => { const box = e.target.closest?.('form')?.querySelector('.error'); if (box) box.textContent = ''; });
 const need = (ok, msg, el) => { if (!ok) { el?.focus(); throw new Say(msg); } };
+// Saves what the offer form says: new rides, or the one being changed.
+async function saveRides(f, days, time, ride) {
+  const id = f.dataset.id, old = id && rideBy(id), starts = days.map(d => new Date(`${d}T${time}:00+05:30`)), min = d => Math.floor(+d / 6e4);
+  const { model, seats, helmet, note, further } = ride;
+  if (old && min(start(old)) === min(starts[0]) && ['dir', 'home', 'from', 'to', 'vehicle', 'cost'].every(k => ride[k] === old[k])) {
+    await D.updateDoc(ref('rides', id), { model, seats, helmet, note, ...(further != null && { further }) });
+    go('#/trips'); return toast('Saved');
+  }
+  need(!old || canEdit(old), 'This ride can\'t be edited any more.');
+  need(!old || isFree(old), 'Someone has just asked for a seat, so the time, places and price can\'t change now.');
+  need(starts.every(d => d > new Date()), old ? 'That time has already passed. Choose a later one.' : 'That time has already passed today. Untick today or change the time.', f.time);
+  need(!starts.some(d => myRides.some(r => r.id !== id && r.status === 'open' && +start(r) === +d)), 'You already offer a ride at that time.', f.time);
+  const b = D.writeBatch(db);
+  // A different time, place or price makes a new ride and closes the old one, in one step. A rider who asks at that very moment sees a cancelled ride, never a changed deal.
+  if (old) b.update(ref('rides', id), { status: 'cancelled' });
+  for (const d of starts) b.set(D.doc(col('rides')), { driver: user.uid, driverName: profile.name, ...ride, startsAt: D.Timestamp.fromDate(d), taken: 0, status: 'open', createdAt: now() });
+  await b.commit(); go('#/trips'); toast(old ? 'Saved' : days.length > 1 ? `${days.length} rides offered` : 'Ride offered');
+  if (old) dropOld(id).catch(console.error);
+}
+// The old copy is deleted if nobody ever asked for it. Otherwise it stays, so those riders can still see what happened.
+async function dropOld(id) {
+  const { docs } = await D.getDocs(D.query(col('requests'), D.where('driver', '==', user.uid), D.where('rideId', '==', id)));
+  if (!docs.length) return D.deleteDoc(ref('rides', id));
+  await Promise.all(docs.filter(q => live(q.data())).map(q => D.updateDoc(q.ref, move('ridecancelled'))));
+}
 const forms = {
   async signin(f, v) { await A.signInWithEmailAndPassword(auth, v.email.trim(), v.password); },
   async join(f, v) {
@@ -1570,12 +1604,7 @@ const forms = {
     need(v.cost !== '' && Number.isInteger(cost) && cost >= 0 && cost <= max, `Cost per seat must be a whole number from ₹0 to ₹${max}.`, f.cost);
     const further = v.further.trim();
     need(!further || v.home === '0', `To add a place beyond LB Nagar, choose LB Nagar Metro as where you ${v.dir === 'back' ? 'finish' : 'start'}.`, f.elements.home);
-    const starts = days.map(d => new Date(`${d}T${v.time}:00+05:30`));
-    need(starts.every(d => d > new Date()), 'That time has already passed today. Untick today or change the time.', f.time);
-    need(!starts.some(d => myRides.some(r => r.status === 'open' && +start(r) === +d)), 'You already offer a ride at that time.', f.time);
-    const b = D.writeBatch(db);
-    for (const d of starts) b.set(D.doc(col('rides')), { driver: user.uid, driverName: profile.name, dir: v.dir, vehicle: v.vehicle, model: v.model.trim(), home: +v.home, startsAt: D.Timestamp.fromDate(d), seats: bike ? 1 : +v.seats, taken: 0, cost, helmet: bike && !!v.helmet, note: v.note.trim(), further, status: 'open', createdAt: now() });
-    await b.commit(); go('#/trips'); toast(days.length > 1 ? `${days.length} rides offered` : 'Ride offered');
+    await saveRides(f, days, v.time, { dir: v.dir, vehicle: v.vehicle, model: v.model.trim(), home: +v.home, seats: bike ? 1 : +v.seats, cost, helmet: bike && !!v.helmet, note: v.note.trim(), further });
   },
   async postCity(f, v) {
     const days = new FormData(f).getAll('days'), cost = Number(v.cost), bike = v.vehicle === 'bike', seats = bike ? 1 : +v.seats, { from, to } = C, max = cityMax(v.vehicle, seats, from, to);
@@ -1585,12 +1614,7 @@ const forms = {
     need(v.time, 'Add the time you leave.', f.time);
     need(days.length, 'Pick at least one day.', $('[name=days]', f));
     need(v.cost !== '' && Number.isInteger(cost) && cost >= 0 && cost <= max, `Cost per seat must be a whole number from ₹0 to ₹${max} for this trip.`, f.cost);
-    const starts = days.map(d => new Date(`${d}T${v.time}:00+05:30`));
-    need(starts.every(d => d > new Date()), 'That time has already passed today. Untick today or change the time.', f.time);
-    need(!starts.some(d => myRides.some(r => r.status === 'open' && +start(r) === +d)), 'You already offer a ride at that time.', f.time);
-    const b = D.writeBatch(db);
-    for (const d of starts) b.set(D.doc(col('rides')), { driver: user.uid, driverName: profile.name, dir: 'out', home: 0, area: 'city', from, to, mins: cityMin(from, to), vehicle: v.vehicle, model: v.model.trim(), startsAt: D.Timestamp.fromDate(d), seats, taken: 0, cost, helmet: bike && !!v.helmet, note: v.note.trim(), status: 'open', createdAt: now() });
-    await b.commit(); go('#/trips'); toast(days.length > 1 ? `${days.length} rides offered` : 'Ride offered');
+    await saveRides(f, days, v.time, { dir: 'out', home: 0, area: 'city', from, to, mins: cityMin(from, to), vehicle: v.vehicle, model: v.model.trim(), seats, cost, helmet: bike && !!v.helmet, note: v.note.trim() });
   },
   async otp(f, v) {
     const code = v.otp.trim();
@@ -1611,7 +1635,7 @@ const forms = {
   async edit(f, v) {
     need(v.model.trim(), 'Add the colour and model.', f.model);
     const r = rideBy(f.dataset.id);
-    await D.updateDoc(ref('rides', r.id), { model: v.model.trim(), note: v.note.trim(), further: (v.further ?? '').trim(), seats: v.seats ? +v.seats : r.seats, helmet: r.vehicle === 'bike' && !!v.helmet });
+    await D.updateDoc(ref('rides', r.id), { model: v.model.trim(), note: v.note.trim(), ...(v.further != null && { further: v.further.trim() }), seats: v.seats ? +v.seats : r.seats, helmet: r.vehicle === 'bike' && !!v.helmet });
     go('#/trips'); toast('Saved');
   },
   async message(f, v) {

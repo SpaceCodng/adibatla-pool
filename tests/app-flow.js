@@ -55,7 +55,7 @@ export default async function flow() {
     fill({ cost: '45', home: '2', further: 'Koti <i>stand' }); send('post'); await wait('further needs LB Nagar', () => $('.error').innerText.includes('LB Nagar Metro')); ck('further place needs LB Nagar', true);
     fill({ home: '0', note: '<img src=x onerror=window.pwn=1>' }); send('post');
     await wait('two rides', () => $$('[data-act=cancelRide]').length === 2); ck('offer rides on two days', true);
-    await click('#app a[href^="#/edit/"]'); await wait('edit form', () => $('[data-form=edit]')); ck('edit keeps the further place', $('[name=further]').value === 'Koti <i>stand'); fill({ model: 'Red i20' }); send('edit');
+    await click('#app a[href^="#/edit/"]'); await wait('edit form', () => $('[data-form=post][data-id]')); ck('edit keeps the further place', $('[name=further]').value === 'Koti <i>stand'); fill({ model: 'Red i20' }); send('post');
     await wait('edited', () => location.hash === '#/trips'); await signOut();
 
     await join('rider', { name: 'Riya Rider', phone: '9000000002', upi: '' });

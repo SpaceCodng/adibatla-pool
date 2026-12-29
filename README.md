@@ -13,7 +13,7 @@ This is a small trial. It checks email addresses, not identity, licences or insu
 - `demo/` is the demo.
 - `data.js` holds the stops, approximate travel times and cost limits. If you change a cost limit or a stop time, change it in `firestore.rules` too.
 - `firestore.rules` controls who can read and change data.
-- `tests/` runs only against the local Firebase emulators. The commands are at the top of each file. `app-flow.js` covers planned rides, `now-flow.js` covers Ride now, `trip-flow.js` covers the live trip page (status, pickup code, map, location), `home-flow.js` covers the ride cards on Home and the My rides tabs.
+- `tests/` runs only against the local Firebase emulators. The commands are at the top of each file. `app-flow.js` covers planned rides, `now-flow.js` covers Ride now, `trip-flow.js` covers the live trip page (status, pickup code, map, location), `edit-flow.js` covers changing a posted ride, `home-flow.js` covers the ride cards on Home and the My rides tabs.
 - `app/city.js` holds the All Hyderabad places, distances and times. Only add places at the end, and add them to `firestore.rules` too. `city-flow.js` tests this section.
 - `app/config.js` holds the optional Google Maps key. Without one, the live trip map uses OpenStreetMap.
 - `app/landmarks.js` is a list of well-known names for the place search (OpenStreetMap data). It works when the online search does not.
