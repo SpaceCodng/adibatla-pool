@@ -30,7 +30,7 @@ export default async function flow() {
     route(1, 5); change($('[name=leave][value="10"]')); change($('#model'), 'Grey <i>Swift'); change($('#seats'), '1');
     ck('share shown for the whole trip', $('#n-cost').innerText.includes('₹25')); $('[data-form=leave]').requestSubmit();
     await wait('live', () => text().includes('You are live')); ck('driver goes live, form is gone', !$('[data-form=leave]') && text().includes('Sagar Ring Road to Turkayamjal'));
-    await nav('#/trips'); await wait('live ride in My trips', () => text().includes('to Turkayamjal')); ck('live ride has no edit or repeat link', $$('section.mine').find(x => x.innerText.includes('Turkayamjal')).querySelectorAll('[data-act=repeat], a[href^="#/edit/"]').length === 0); await signOut();
+    await nav('#/trips'); await wait('live ride in My rides', () => text().includes('Sagar Ring Road\nTurkayamjal')); ck('live ride has no edit or repeat link', $$('section.mine').find(x => x.innerText.includes('Turkayamjal')).querySelectorAll('[data-act=repeat], a[href^="#/edit/"]').length === 0); await signOut();
 
     await signIn('rider', '#/find'); await wait('live strip', () => $('.golive').innerText.includes('1 driver')); ck('Find shows who is live, not mixed with planned rides', !$('.board')?.innerText.includes('Turkayamjal'));
     await nav('#/now'); await mode('ride'); route(4, 2); await wait('other way', () => text().includes('No driver is going your way')); ck('wrong direction is not matched', text().includes('1 other driver is live'));
@@ -40,7 +40,7 @@ export default async function flow() {
 
     await signIn('driver'); await mode('drive'); await wait('request', () => $('[data-act=accept]')); ck('driver sees pickup, drop and share', text().includes('Hastinapuram to Injapur, ₹15') && !text().includes('9000000002'));
     await click('[data-act=accept]'); await wait('accepted', () => text().includes('1 of 1 seat taken')); ck('driver can open the chat', !!$('#live a[href^="#/chat/"]')); await signOut();
-    await signIn('rider'); await mode('ride'); await wait('my ride', () => text().includes('Your ride')); ck('rider sees the ride and chat', !!$('a[href^="#/chat/"]') && !$('#n-from') && text().includes('To Injapur with Dana'));
+    await signIn('rider'); await mode('ride'); await wait('my ride', () => text().includes('Your ride')); ck('rider sees the ride and chat', !!$('a[href^="#/chat/"]') && !$('#n-from') && text().includes('Dana is driving') && text().includes('Hastinapuram\nInjapur'));
     const first = $('a[href^="#/chat/"]').getAttribute('href').split('/').pop(); await click('a[href^="#/chat/"]'); await wait('chat', () => $('#msgs')); ck('chat names the stops', text().includes('to Turkayamjal')); await signOut();
 
     // 2. After the ride: closes, then both can rate.
