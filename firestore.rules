@@ -11,12 +11,16 @@ rules_version = '2';
 //   startsAt, seats 1-6 (bike 1), taken 0..seats, cost 0-50 (bike 0-40, 5-6 seats 0-35),
 //   further 0-60 (optional: place beyond LB Nagar),
 //   helmet bool, note 0-120, status open|cancelled, createdAt
-//   Only model, seats, note, helmet and further can be edited after posting.
+//   Only model, seats, note, helmet and further can be edited after posting, and nothing once a rider has joined.
 //   "Ride now" posts also have from and to, stops 0-7 where the driver starts and finishes.
 //   They leave within 30 minutes and take riders until 30 minutes after leaving, or arrival if sooner.
 //   Their cost is for the whole road; the app shows each rider a share for their part of it.
 //   All Hyderabad rides have area 'city', from and to (places in app/city.js) and mins (travel time).
 //   They can be planned or leave now. cost is per seat for the whole trip, capped by its distance.
+//   They take riders until the expected arrival. fromName and toName (optional) are the driver's own names for
+//   the start and end, 1-60, and fromAt and toAt their [lat, lng], rounded by the app to about 100 metres. Every member can read them.
+//   legs (optional, only with from and to): the stretches that are taken, like '25-52', without who takes them.
+//   taken is then the most seats in use at one time, so a seat can carry one rider after another.
 // requests/{rideId_riderUid}       only that rider, that driver and organisers can read
 //   rideId, rider, riderName, driver, driverName, stop 0-6, startsAt,
 //   status pending|accepted|declined|cancelled|ridecancelled|invited, createdAt, updatedAt
@@ -102,12 +106,14 @@ service cloud.firestore {
     function arrival(ride) {
       return ride.startsAt + (isCity(ride) ? duration.value(ride.mins, 'm') : isNow(ride) ? minutes(ride.from, ride.to) : minutes(ride.home, 7));
     }
-    // Planned rides take riders until they leave, "Ride now" posts a little longer.
+    // Planned rides take riders until they leave, "Ride now" posts a little longer, city rides until they arrive.
     function takesRiders(ride) {
-      return ride.status == 'open' && (isNow(ride)
+      return ride.status == 'open' && (isCity(ride) ? request.time < arrival(ride) : isNow(ride)
         ? request.time < ride.startsAt + duration.value(30, 'm') && request.time < arrival(ride)
         : request.time < ride.startsAt);
     }
+    // With legs, a full ride can still have a free stretch. The driver decides, and their app checks it before accepting.
+    function mayHaveSeat(ride) { return ride.taken < ride.seats || ride.get('legs', []).size() > 0; }
     // The rider's part of the road lies on the driver's way, and the driver hasn't passed the pickup.
     function onTheWay(ride, stop, drop) {
       return isCity(ride)
@@ -141,7 +147,10 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
     function isValidRide(d) {
-      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further', 'from', 'to', 'area', 'mins'])
+      return d.keys().hasOnly(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt', 'further', 'from', 'to', 'area', 'mins', 'fromName', 'toName', 'fromAt', 'toAt', 'legs'])
+        && (isCity(d) || !d.keys().hasAny(['fromName', 'toName', 'fromAt', 'toAt']))
+        && text(d.get('fromName', 'x'), 1, 60) && text(d.get('toName', 'x'), 1, 60)
+        && (!('fromAt' in d) || ('fromName' in d && isSpot(d.fromAt))) && (!('toAt' in d) || ('toName' in d && isSpot(d.toAt)))
         && d.keys().hasAll(['driver', 'driverName', 'dir', 'vehicle', 'model', 'home', 'startsAt', 'seats', 'taken', 'cost', 'helmet', 'note', 'status', 'createdAt'])
         && text(d.driver, 1, 128) && text(d.driverName, 2, 40)
         && d.dir in ['out', 'back']
@@ -151,7 +160,7 @@ service cloud.firestore {
         // Early rides could cost up to 70, so they must stay editable. New cars: see create.
         && ((d.vehicle == 'car' && whole(d.seats, 1, 6) && whole(d.cost, 0, isCity(d) ? 140 : 70))
           || (d.vehicle == 'bike' && d.seats == 1 && whole(d.cost, 0, isCity(d) ? 140 : 40)))
-        && whole(d.taken, 0, d.seats)
+        && validSeats(d)
         && d.helmet is bool
         && d.status in ['open', 'cancelled']
         && d.startsAt is timestamp && d.createdAt is timestamp
@@ -159,6 +168,12 @@ service cloud.firestore {
             && d.area == 'city' && isPlace(d.from) && isPlace(d.to) && d.from != d.to
             && whole(d.mins, 1, 240) && d.dir == 'out' && d.home == 0 && !('further' in d))
           || (!('area' in d) && !('mins' in d) && isRoadRide(d)));
+    }
+    function isSpot(p) {
+      return p is list && p.size() == 2 && p[0] is number && p[1] is number && p[0] > 17 && p[0] < 18 && p[1] > 78 && p[1] < 79;
+    }
+    function validSeats(d) {
+      return whole(d.taken, 0, d.seats) && (!('legs' in d) || ('from' in d && d.legs is list && d.legs.size() <= 20));
     }
     function isRoadRide(d) {
       return ((!('from' in d) && !('to' in d))
@@ -203,7 +218,7 @@ service cloud.firestore {
 
       allow create: if isMember() && isValidRide(next())
         && next().driver == uid() && next().driverName == me().name
-        && next().taken == 0 && next().status == 'open'
+        && next().taken == 0 && !('legs' in next()) && next().status == 'open'
         && fairCost(next())
         && next().createdAt == request.time
         && (isCity(next())
@@ -213,17 +228,18 @@ service cloud.firestore {
           ? next().startsAt > request.time - duration.value(5, 'm') && next().startsAt < request.time + duration.value(35, 'm')
           : next().startsAt > request.time && next().startsAt < request.time + duration.value(9, 'd'));
 
-      allow update: if isMember() && isValidRide(next()) && (
-        (resource.data.driver == uid() && (
-          // Edit details. Time, cost and direction stay fixed for people who already asked.
-          (resource.data.status == 'open' && changesOnly(['model', 'seats', 'note', 'helmet', 'further'])
+      // Seats only. Nothing else changes, so the rest of the ride isn't checked again (a rule may compute only so much).
+      // Accepting, removing or dropping off a rider moves the count by one, or not at all if their stretch shares a seat.
+      allow update: if isMember() && changesOnly(['taken', 'legs']) && validSeats(next())
+        && ((resource.data.driver == uid() && math.abs(next().taken - resource.data.taken) <= 1)
+          || riderGivesUpSeat(rideId)
+          || riderTakesOffer(rideId));
+
+      allow update: if isMember() && resource.data.driver == uid() && resource.data.status == 'open' && isValidRide(next()) && (
+          // Edit details. Time, cost and direction stay fixed for people who already asked, and all of it once someone has joined.
+          (resource.data.taken == 0 && changesOnly(['model', 'seats', 'note', 'helmet', 'further'])
             && (next().seats <= 4 || fairCost(next())))
-          || (resource.data.status == 'open' && next().status == 'cancelled' && changesOnly(['status']))
-          // Accepting or removing a rider moves the seat count by one.
-          || (changesOnly(['taken']) && math.abs(next().taken - resource.data.taken) == 1)
-        ))
-        || riderGivesUpSeat(rideId)
-        || riderTakesOffer(rideId)
+          || (next().status == 'cancelled' && changesOnly(['status']))
       );
 
       allow delete: if isAuthenticated() && resource.data.driver == uid() && resource.data.status == 'cancelled';
@@ -261,17 +277,25 @@ service cloud.firestore {
     // A rider may free exactly one seat, and only while cancelling their own accepted request.
     function riderGivesUpSeat(rideId) {
       let path = requestDoc(rideId + '_' + uid());
-      return changesOnly(['taken'])
-        && next().taken == resource.data.taken - 1
+      return ridersStretch(-1)
         && get(path).data.status == 'accepted'
         && getAfter(path).data.status == 'cancelled';
+    }
+
+    // A rider adds or frees one seat, or one stretch on rides that list them. Nobody else's stretch can change.
+    function ridersStretch(by) {
+      let old = resource.data.get('legs', []);
+      let legs = next().get('legs', []);
+      let moved = next().taken - resource.data.taken;
+      return 'legs' in resource.data || 'legs' in next()
+        ? 'legs' in next() && legs.size() == old.size() + by && (by > 0 ? legs.hasAll(old) : old.hasAll(legs)) && (moved == 0 || moved == by)
+        : moved == by;
     }
 
     // A rider may take exactly one seat, and only while accepting an offer from that driver.
     function riderTakesOffer(rideId) {
       let path = requestDoc(rideId + '_' + uid());
-      return changesOnly(['taken'])
-        && next().taken == resource.data.taken + 1
+      return ridersStretch(1)
         && get(path).data.status == 'invited'
         && getAfter(path).data.status == 'accepted';
     }
@@ -347,11 +371,13 @@ service cloud.firestore {
           && (d.step != 'done' || old.get('step', 'none') == 'riding');
       }
       function seatsMove(rideId, by) {
-        return getAfter(rideDoc(rideId)).data.taken == get(rideDoc(rideId)).data.taken + by;
+        let after = getAfter(rideDoc(rideId)).data;
+        let before = get(rideDoc(rideId)).data;
+        return 'legs' in after ? after.legs.size() == before.get('legs', []).size() + by : after.taken == before.taken + by;
       }
       function canAsk(d) {
         let ride = get(rideDoc(d.rideId)).data;
-        return takesRiders(ride) && ride.taken < ride.seats && ride.startsAt == d.startsAt
+        return takesRiders(ride) && mayHaveSeat(ride) && ride.startsAt == d.startsAt
           && ride.driver == d.driver && ride.driverName == d.driverName
           && d.driver != uid() && isNow(ride) == ('drop' in d)
           && (isNow(ride) ? onTheWay(ride, d.stop, d.drop) : d.stop >= ride.home)
@@ -362,7 +388,7 @@ service cloud.firestore {
         let ride = get(rideDoc(d.rideId)).data;
         let want = get(/databases/$(database)/documents/wanted/$(d.rider)).data;
         return ride.driver == uid() && d.rider != uid() && isNow(ride) && 'drop' in d
-          && takesRiders(ride) && ride.taken < ride.seats && ride.startsAt == d.startsAt
+          && takesRiders(ride) && mayHaveSeat(ride) && ride.startsAt == d.startsAt
           && want.riderName == d.riderName && isCity(want) == isCity(ride) && want.from == d.stop && want.to == d.drop
           && want.get('come', 0) == d.get('come', 0)
           && want.createdAt > request.time - duration.value(30, 'm')

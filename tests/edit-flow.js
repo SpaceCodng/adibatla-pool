@@ -39,7 +39,7 @@ export default async function flow() {
     await nav('#/edit/d-out3'); $$('[name=days]')[0].click(); set('#time', '00:00'); send(); await wait('past', () => $('.error').innerText.includes('already passed')); ck('a time that has passed is refused', true);
 
     // 3. Someone has asked: the deal is fixed until the driver says no.
-    await nav('#/edit/d-out1'); ck('after a request only the details can change', !!$('[data-form=edit]') && !$('#cost') && !$('#time') && text().includes('waiting for an answer'));
+    await nav('#/edit/d-out1'); ck('after a request only the details can change', !!$('[data-form=edit]') && !$('#cost') && !$('#time') && text().includes('Someone has asked for a seat'));
     now = (await rides('Unicorn')).find(r => r.status === 'open'); await signOut();
     await signIn('rider', '#/ride/' + now.id); await click('[data-act=askCity]'); await wait('asked', () => !$('[data-act=askCity]')); await signOut();
     await signIn('driver', '#/trips'); await wait('the request', () => card('6:10 pm')?.querySelector('[data-act=decline]')); await nav('#/edit/' + now.id); ck('a city ride is fixed after a request too', !!$('[data-form=edit]') && !$('#cost') && !$('#further'));
