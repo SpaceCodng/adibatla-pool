@@ -293,15 +293,17 @@ function cityFind() {
   return `<div class="find${folded() ? ' folded' : ''}" id="cityfind">${homeTabs('find')}${alertBar()}<div id="tripline">${bothSet() ? foldLine() : ''}</div><div class="search"><h1 class="sr">Find a ride</h1>${cityPickers('Pick me up at', 'Drop me at', true)}</div>
   <div id="cityfound">${cityResults()}</div></div>`;
 }
+// Find a ride with nothing to show. It only says what a rider can do next: offering has its own button at the top.
+const noRides = (way, others) => `<div class="empty">${icon('road')}<h3>No ${F.vehicle === 'all' ? '' : F.vehicle + ' '}rides ${way ? 'on this way ' : ''}${others ? 'on this day' : 'yet'}</h3><p>${others ? 'There are rides on other days. Choose a day above.' : 'Leaving soon? Tell drivers, and anyone starting in the next 30 minutes can offer you a seat.'}</p><button type="button" class="btn" data-act="goNow" data-val="ride">I need a ride now</button></div>`;
 function cityResults() {
   const days = week(), keys = days.map(dayKey), set = C.from != null && C.to != null && C.from !== C.to;
   const pool = rides.filter(r => isCity(r) && !gone(r) && !isBlocked(r.driver) && (F.vehicle === 'all' || r.vehicle === F.vehicle) && (set ? fit(r) : ahead(r, r.from)));
   const day = keys.includes(F.date) ? F.date : keys.find(k => pool.some(r => dayKey(start(r)) === k)) || keys[0], date = days[keys.indexOf(day)];
   const list = pool.filter(r => dayKey(start(r)) === day).sort((a, b) => start(a) - start(b));
   return `${dayPicker(days, keys, day)}
-  ${resultsHead(list.length, date, set ? 'going your way ' : '')}${set ? '' : '<p class="soft">Choose two places to see only rides that pass your way.</p>'}
+  ${resultsHead(list.length, date, set ? 'going your way ' : '')}${set || !list.length ? '' : '<p class="soft">Choose two places to see only rides that pass your way.</p>'}
   ${list.length ? board(`${day},${C.from},${C.to}`, list.map(r => set ? matchCard(r, ...fit(r)) : rideCard(r, r.from, r.to, seeRide(r))))
-  : `<div class="empty">${icon('road')}<h3>No rides ${set ? 'on this way ' : ''}yet</h3><p>Hyderabad has just opened. Offer your own trip, or tell drivers you need a ride now.</p><div class="actions"><a class="btn" href="#/post">Offer a ride</a><button type="button" class="btn plain" data-act="goNow" data-val="ride">I need a ride now</button></div></div>`}`;
+  : noRides(set, pool.length)}`;
 }
 // On a city ride's own page, only places on that driver's way can be picked.
 function cityAskBox(r) {
@@ -546,7 +548,7 @@ function findPage() {
     <div class="way" data-dir="${F.dir}">${out ? stop : fixed}${icon('arrow')}${out ? fixed : stop}<button type="button" class="swap" id="swap" data-act="swap" aria-label="Swap direction">${icon('swap')}</button></div>
   ${dayPicker(days, keys, day)}</div>${resultsHead(list.length, date)}
   ${list.length ? board(`${day},${F.dir}`, list.map(r => { const [a, b] = out ? [F.stop, LAST] : [LAST, F.stop]; return rideCard(r, a, b, seatButton(r, F.stop), r.further ? `<br>${furtherLabel(r.dir)} ${esc(r.further)}` : ''); }))
-  : `<div class="empty">${icon('road')}<h3>No rides here yet</h3><p>Try another day or stop. If you drive this road, offer your empty seats and riders will see them here.</p><a class="btn" href="#/post">Offer a ride</a></div>`}</div>`;
+  : noRides(false, pool.length)}</div>`;
 }
 /* Home asks who you are first (Find or Offer), then when: Now or a day. "Now" is its own page, #/now, and stays chosen when switching between the two. */
 function homeTabs(on) {

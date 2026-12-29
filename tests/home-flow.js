@@ -24,7 +24,13 @@ export default async function flow() {
     } else log.push('ok   swiping (not checked: the window is too wide)');
     await click('.card [data-act=askSeat]'); await wait('state on the card', () => $('.card .tag')?.innerText === 'Waiting'); ck('a seat can be requested from the card, once', $$('.card [data-act=askSeat]').length === 1);
     await nav('#/trips'); await wait('request', () => text().includes('Dana is driving')); ck('the request uses the stop chosen on Home', $('.trip').innerText.includes('Hastinapuram\nAdibatla') && text().includes('Tomorrow'));
-    ck('Upcoming points to the ride to rate', !!$('.alert[href="#/trips/done"]')); await nav('#/trips/done'); ck('last week\'s ride is under Completed', $$('.trip').length === 1 && !!$('[data-form=rate]')); await signOut();
+    ck('Upcoming points to the ride to rate', !!$('.alert[href="#/trips/done"]')); await nav('#/trips/done'); ck('last week\'s ride is under Completed', $$('.trip').length === 1 && !!$('[data-form=rate]'));
+
+    // With no rides, Find only says what a rider can do. Offering has its own button at the top.
+    const riderOnly = () => !$('.empty a[href="#/post"]') && !/offer your/i.test($('.empty').innerText) && !!$('.empty [data-act=goNow]');
+    await nav('#/find'); await wait('days', () => $('.days [data-act=date]')); $$('.days [data-act=date]').at(-1).click(); await wait('an empty day', () => $('.empty')); ck('an empty day points to the other days, not to offering', riderOnly() && $('.empty').innerText.includes('There are rides on other days'));
+    await click('#c-area-city'); await wait('an empty city', () => $('#cityfound .empty')); ck('so does All Hyderabad with no rides', riderOnly() && $('.empty').innerText.includes('No rides yet'));
+    await click('.empty [data-act=goNow]'); await wait('Now', () => $('#now')); ck('I need a ride now opens Now on Find a ride', $('.pills [aria-current]').innerText === 'Find a ride'); await click('#c-area-road'); await signOut();
 
     // 2. The driver is told, declines, and posts with the new form.
     await signIn('driver', '#/find'); await wait('banner', () => $('.alert')?.innerText.includes('2 people ask for a seat')); ck('banner and badge count the people asking', $('#badge').innerText === '2');
