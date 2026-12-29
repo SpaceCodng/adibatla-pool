@@ -2,7 +2,7 @@
 
 Newest first. Dates are when the change went to `main`, which publishes the site.
 
-## Not on the site yet
+## 29 December 2026, evening
 
 ### Added
 - On All Hyderabad, once both places are chosen, the map shows the ride you are looking at: the driver's road, your pickup and drop, and the walk at each end. Swipe the cards sideways to compare rides. Tap a walk to zoom in on it.
@@ -10,6 +10,7 @@ Newest first. Dates are when the change went to `main`, which publishes the site
 
 ### Changed
 - After choosing both places, the search folds into one line so that the map, the ride and the Request seat button fit on one screen. Tap Change to open it again.
+- Home has two buttons instead of three: Find a ride and Offer a ride. Each then asks when: Now, or a day. Plan ahead and Ride now are no longer separate buttons, and nothing they did is gone.
 
 ## 29 December 2026
 

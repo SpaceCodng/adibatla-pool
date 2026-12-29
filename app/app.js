@@ -296,7 +296,7 @@ function cityResults() {
   return `${dayPicker(days, keys, day)}
   ${resultsHead(list.length, date, set ? 'going your way ' : '')}${set ? '' : '<p class="soft">Choose two places to see only rides that pass your way.</p>'}
   ${list.length ? board(`${day},${C.from},${C.to}`, list.map(r => set ? matchCard(r, ...fit(r)) : rideCard(r, r.from, r.to, seeRide(r))))
-  : `<div class="empty">${icon('road')}<h3>No rides ${set ? 'on this way ' : ''}yet</h3><p>Hyderabad has just opened. Offer your own trip, or tell drivers you need a ride now.</p><div class="actions"><a class="btn" href="#/post">Offer a ride</a><a class="btn plain" href="#/now">Ride now</a></div></div>`}`;
+  : `<div class="empty">${icon('road')}<h3>No rides ${set ? 'on this way ' : ''}yet</h3><p>Hyderabad has just opened. Offer your own trip, or tell drivers you need a ride now.</p><div class="actions"><a class="btn" href="#/post">Offer a ride</a><button type="button" class="btn plain" data-act="goNow" data-val="ride">I need a ride now</button></div></div>`}`;
 }
 // On a city ride's own page, only places on that driver's way can be picked.
 function cityAskBox(r) {
@@ -325,8 +325,8 @@ const stepper = (name, label, hint, by, attrs) => `<div class="line" id="f-${nam
 // With a ride, the same form changes that ride: one day, and everything filled in.
 function offerForm(form, intro, where, extra, r) {
   const list = week(), day = r && dayKey(start(r)); if (r && !list.some(d => dayKey(d) === day)) list.push(start(r));
-  const days = list.map((d, i) => radio('days', dayKey(d), i ? i === 1 ? 'Tomorrow' : fmtDay(d, { weekday: 'short' }) + ' ' + fmtDay(d, { day: 'numeric' }) : 'Today', dayKey(d) === day, r ? 'radio' : 'checkbox')).join('');
-  return `<div class="slim">${r ? '<a class="back" href="#/trips">Back to My rides</a><h1>Edit ride</h1><p class="soft">Nobody has asked for a seat yet, so you can change anything.</p>' : `${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">${intro} Leaving in the next 30 minutes? Use Ride now.</p>`}
+  const days = r ? offerDays(list, day) : offerDays(list, N.day, false);
+  return `<div class="slim">${r ? '<a class="back" href="#/trips">Back to My rides</a><h1>Edit ride</h1><p class="soft">Nobody has asked for a seat yet, so you can change anything.</p>' : `${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">${intro} Leaving in the next 30 minutes? Tap Now.</p>`}
   <form class="offer" data-form="${form}" ${r ? `data-id="${r.id}"` : ''} novalidate>
     <h2 class="group">Where</h2>${where}
     <h2 class="group">When</h2><fieldset><legend class="sr">${r ? 'Day' : 'Days, one or more'}</legend><div class="choice pick">${days}</div></fieldset>
@@ -362,7 +362,7 @@ const oldRides = new Map(), feeds = new Map(), feed = new Map(); // feeds: open 
 const scores = new Map(); // member id to { sum, count }
 let given = []; // ratings this member has sent
 let wanted = []; // people asking for a ride right now
-// Choices on the Ride now page. The vehicle starts as the one last offered.
+// Choices on the Now page. day is a day picked there for the Offer form. The vehicle starts as the one last offered.
 const N = { mode: 'ride', road: { from: 0, to: LAST }, set: {}, get area() { return area; }, get from() { return N.trip().from; }, get to() { return N.trip().to; }, trip: () => area === 'city' ? C : N.road, form() { const r = [...myRides].sort((a, b) => a.createdAt - b.createdAt).at(-1); return { leave: 0, vehicle: r?.vehicle || 'car', model: r?.model || '', seats: r?.vehicle === 'car' ? r.seats : 3, helmet: !!r?.helmet, ...N.set }; } };
 let stops = [], admin = false, stats = null;
 const F = { dir: new Date().getHours() < 12 ? 'out' : 'back', stop: 0, vehicle: 'all', date: null };
@@ -543,12 +543,22 @@ function findPage() {
   ${list.length ? board(`${day},${F.dir}`, list.map(r => { const [a, b] = out ? [F.stop, LAST] : [LAST, F.stop]; return rideCard(r, a, b, seatButton(r, F.stop), r.further ? `<br>${furtherLabel(r.dir)} ${esc(r.further)}` : ''); }))
   : `<div class="empty">${icon('road')}<h3>No rides here yet</h3><p>Try another day or stop. If you drive this road, offer your empty seats and riders will see them here.</p><a class="btn" href="#/post">Offer a ride</a></div>`}</div>`;
 }
-/* The pieces Home is made of: Plan ahead, Ride now and Offer share the top row. */
+/* Home asks who you are first (Find or Offer), then when: Now or a day. "Now" is its own page, #/now, and stays chosen when switching between the two. */
 function homeTabs(on) {
-  const here = area === 'city', drivers = rides.filter(r => isNow(r) && isCity(r) === here && soon(r) && !gone(r) && !isBlocked(r.driver) && r.driver !== user.uid).length, riders = wanted.filter(w => isCity(w) === here && fresh(w) && w.id !== user.uid && !isBlocked(w.id)).length;
-  const count = on === 'now' || !(drivers + riders) ? '' : `<span class="n" aria-hidden="true">${drivers + riders}</span><span class="sr">, ${drivers} ${drivers === 1 ? 'driver' : 'drivers'} and ${riders} ${riders === 1 ? 'rider' : 'riders'} live</span>`;
-  return `<nav class="pills" aria-label="Rides">${[['find', 'Plan ahead'], ['now', 'Ride now'], ['post', 'Offer a ride']].map(([k, label]) => `<a href="#/${k}" ${k === 'now' ? 'class="golive"' : ''} ${k === on ? 'aria-current="page"' : ''}>${label}${k === 'now' ? count : ''}</a>`).join('')}</nav>`;
+  const find = on === 'find' || on === 'now' && N.mode === 'ride';
+  return `<nav class="pills" aria-label="Rides">${[['ride', '#/find', 'Find a ride', find], ['drive', '#/post', 'Offer a ride', !find]].map(([mode, to, label, me]) => `<a href="${on === 'now' ? '#/now' : to}" ${on === 'now' ? `id="c-nowMode-${mode}" data-act="nowMode" data-val="${mode}"` : ''} ${me ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
 }
+// "Now", with how many people someone could ride with: drivers for a rider, riders for a driver.
+function nowLabel(drive) {
+  const here = area === 'city', n = (drive ? wanted.filter(w => isCity(w) === here && fresh(w) && w.id !== user.uid && !isBlocked(w.id)) : rides.filter(r => isNow(r) && isCity(r) === here && soon(r) && !gone(r) && !isBlocked(r.driver) && r.driver !== user.uid)).length;
+  return `Now${n ? `<b class="n" aria-hidden="true">${n}</b><span class="sr">, ${n} ${drive ? n === 1 ? 'rider' : 'riders' : n === 1 ? 'driver' : 'drivers'} live</span>` : ''}`;
+}
+function goNow(mode) {
+  if (drawn === 'find' && area !== 'city') N.road = F.dir === 'out' ? { from: F.stop, to: LAST } : { from: LAST, to: F.stop };
+  N.mode = mode; if (drawn === 'now') render(); else go('#/now');
+}
+// The days on Offer. Choosing Now, or a day while on Now, goes to the other form.
+const offerDays = (list, on, now) => (now == null ? '' : radio('goNow', '1', nowLabel(true), now, 'checkbox')) + list.map((d, i) => radio(now ? 'goDay' : 'days', dayKey(d), i ? i === 1 ? 'Tomorrow' : fmtDay(d, { weekday: 'short' }) + ' ' + fmtDay(d, { day: 'numeric' }) : 'Today', dayKey(d) === on, now == null ? 'radio' : 'checkbox')).join('');
 const dayName = d => dayKey(d) === dayKey(new Date()) ? 'Today' : dayKey(d) === dayKey(new Date(Date.now() + 24 * HOUR)) ? 'Tomorrow' : fmtDay(d);
 function alertBar() {
   const { offers, asks } = toAnswer(), list = offers.length ? offers : asks; if (!list.length) return '';
@@ -556,7 +566,7 @@ function alertBar() {
   const title = offers.length ? one ? `${esc(next.driverName)} offers you a seat` : `${list.length} drivers offer you a seat` : one ? `${esc(next.riderName)} asks for a seat` : `${list.length} people ask for a seat`;
   return `<a class="alert" href="#/trips"><b>${list.length}</b><span><strong>${title}</strong><span class="soft">${dayName(start(next))}, ${fmtTime(r ? at(r, next.stop) : start(next))}. Answer now</span></span>${icon('next')}</a>`;
 }
-const dayPicker = (days, keys, day) => `<div class="days week" role="group" aria-label="Day">${days.map((d, i) => chip('date', keys[i], keys[i] === day, `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`)).join('')}</div>`;
+const dayPicker = (days, keys, day) => `<div class="days week" role="group" aria-label="When"><button type="button" class="chip golive" id="c-goNow" data-act="goNow" data-val="ride" aria-pressed="${day === 'now'}">${nowLabel()}</button>${days.map((d, i) => chip('date', keys[i], keys[i] === day, `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`)).join('')}</div>`;
 const resultsHead = (n, date, words = '') => `<div class="head"><h2>${n} ${n === 1 ? 'ride' : 'rides'} ${words}on ${fmtDay(date)}</h2><div class="filters" role="group" aria-label="Vehicle">${chip('vehicle', 'all', F.vehicle === 'all', 'All')}${chip('vehicle', 'car', F.vehicle === 'car', `${icon('car')}<span class="sr">Car</span>`)}${chip('vehicle', 'bike', F.vehicle === 'bike', `${icon('bike')}<span class="sr">Bike</span>`)}</div></div>`;
 // Cards are swiped sideways on a phone and stacked on a wide screen. The key says which list it is, so a redraw keeps the place in it.
 const board = (key, cards) => `<ul class="board swipe" data-key="${key}">${cards.join('')}</ul>`;
@@ -632,7 +642,7 @@ function ridePage(id) {
   else if (gone(r)) box = '<p>This ride has already left.</p>';
   else if (isNow(r) ? !freeParts(r).length : left < 1) box = '<p>This ride is full.</p>';
   else if (isCity(r)) box = cityAskBox(r);
-  else if (isNow(r)) box = `<p>${name} is live now. Choose your stops on Ride now to ask for a seat.</p><a class="btn" href="#/now">Open Ride now</a>`;
+  else if (isNow(r)) box = `<p>${name} is live now. Choose your stops there to ask for a seat.</p><button type="button" class="btn" data-act="goNow" data-val="ride">See rides leaving now</button>`;
   else box = `<p><strong>₹${r.cost}</strong> cost share, paid straight to ${name}. After ${name} accepts, a chat opens so you can agree where to meet. Your phone number stays hidden unless you share it.</p>
     <div class="field"><label for="rstop">${out ? 'Pick me up at' : 'Drop me at'}</label><select id="rstop">${STOPS.slice(0, LAST).map((s, i) => i < r.home ? '' : `<option value="${i}" ${i === stop ? 'selected' : ''}>${s.name}, ${fmtTime(at(r, i))}</option>`).join('')}</select></div>
     <button type="button" class="btn wide" data-act="request" data-id="${id}">Request a seat</button>`;
@@ -1139,7 +1149,7 @@ function tripsPage(tab) {
   ${[...days.values()].map(x => `<h2 class="day">${dayName(start(x[0]))}</h2>${x.map(y => y.rideId ? askedPanel(y) : offeredPanel(y)).join('')}`).join('') || `<div class="empty"><h2>${none[0]}</h2><p>${none[1]}</p>${tab === 'soon' ? '<a class="btn plain" href="#/find">Find a ride</a>' : ''}</div>`}
   ${tab === 'off' ? '' : '<p class="missed"><a href="#/trips/off">Rides that didn\'t happen</a></p><a class="fab" href="#/post">' + icon('add') + 'Offer a ride</a>'}`;
 }
-/* ---------- Ride now ---------- */
+/* ---------- Now ---------- */
 const ahead = (r, i) => +at(r, i) > Date.now() - 5 * 6e4; // the driver may still be at that stop; firestore.rules allows the same 5 minutes
 const soon = x => +start(x) < Date.now() + 36 * 6e4; // city rides can also be planned for later
 const onTrip = () => asked.find(q => q.drop != null && soon(q) && q.status === 'accepted' && q.step !== 'done' && statusOf(q) === 'accepted' && !gone(q));
@@ -1154,11 +1164,11 @@ const nowKey = () => [area, N.mode, myNow()?.id, myWant()?.id, onTrip()?.id].joi
 
 function nowPage() {
   const drive = N.mode === 'drive', busy = drive ? myNow() : onTrip() || myWant(), f = N.form();
-  return `<div class="find" id="now" data-key="${nowKey()}">${homeTabs('now')}<div class="search"><div><div><h1 class="sr">Ride now</h1>
-    <div class="seg" role="group" aria-label="What do you need?">${chip('nowMode', 'ride', !drive, 'I need a ride')}${chip('nowMode', 'drive', drive, 'I\'m driving')}</div>
+  return `<div class="find" id="now" data-key="${nowKey()}">${homeTabs('now')}<div class="search"><div><div><h1 class="sr">${drive ? 'Offer a ride now' : 'Find a ride now'}</h1>
     ${busy ? '' : area === 'city' ? cityPickers(drive ? 'Starting at' : 'Pick me up at', drive ? 'Going to' : 'Drop me at', !drive) : `<div class="fromto"><div class="stop-pick"><label for="n-from">${drive ? 'Starting at' : 'Pick me up at'}</label><select id="n-from">${allStops(N.from)}</select></div>
     <div class="stop-pick"><label for="n-to">${drive ? 'Going to' : 'Drop me at'}</label><select id="n-to">${allStops(N.to)}</select></div>
     <button type="button" class="swap" data-act="nowSwap" aria-label="Swap the two stops">${icon('swap')}</button></div>`}</div></div>
+    ${drive ? `<fieldset class="nowdays"><legend>When</legend><div class="choice pick">${offerDays(week(), null, true)}</div></fieldset>` : dayPicker(week(), week().map(dayKey), 'now')}
     ${busy ? '' : drive ? `<form class="panel" data-form="leave" novalidate>
       <fieldset><legend>Leaving</legend><div class="choice four">${[[0, 'Now'], [10, '10 min'], [20, '20 min'], [30, '30 min']].map(([v, l]) => radio('leave', v, l, v === f.leave)).join('')}</div></fieldset>
       <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', f.vehicle === 'car')}${radio('vehicle', 'bike', 'Bike', f.vehicle === 'bike')}</div></fieldset>
@@ -1221,7 +1231,7 @@ function liveList() {
 const elsewhere = (n, one, many) => n > 0 ? `<p class="soft after">${n} other ${n === 1 ? one : many} ${area === 'city' ? 'in Hyderabad' : 'on this road'}, but not on this way.</p>` : '';
 function drawLive() {
   const box = $('#live'); if (!box) return;
-  const html = liveList();
+  const html = liveList(), badge = N.mode === 'drive' ? $('[name=goNow] + span') : $('.golive'); if (badge) badge.innerHTML = nowLabel(N.mode === 'drive');
   if (box.drawn !== html && !$('details[open]', box)) keepPlace(() => box.innerHTML = box.drawn = html);
   drawPick();
 }
@@ -1365,21 +1375,22 @@ const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? '
 
 /* ---------- drawing ---------- */
 const helpPage = () => `<div class="prose"><a class="back" href="#/${user ? 'account' : ''}">Back</a><h1>Help</h1>
-  <h2>If you need a ride</h2><ol><li>On Home, use <a href="#/find">Plan ahead</a> for later, or <a href="#/now">Ride now</a> to leave in the next 30 minutes.</li><li>Type your two places or tap the map, then ask for a seat.</li><li>When the driver accepts, use the ride chat to agree where to meet.</li><li>Open the Live trip page before pickup. Check the vehicle and the person, then tell the driver your 4-digit code.</li><li>Pay your share straight to the driver, then rate the ride in My rides.</li></ol>
-  <h2>If you are driving</h2><ol><li>On Home, open <a href="#/post">Offer a ride</a> and post a trip you are already making.</li><li>Accept riders in <a href="#/trips">My rides</a>.</li><li>From an hour before you leave, open Live trip. Share your location and tap I'm on the way.</li><li>At pickup, type the rider's code. At the end, tap Dropped off.</li></ol>
+  <h2>If you need a ride</h2><ol><li>On Home, tap <a href="#/find">Find a ride</a> and type your two places or tap the map.</li><li>Choose Now to leave in the next 30 minutes, or a day. Swipe through the rides, then ask for a seat.</li><li>When the driver accepts, use the ride chat to agree where to meet.</li><li>Open the Live trip page before pickup. Check the vehicle and the person, then tell the driver your 4-digit code.</li><li>Pay your share straight to the driver, then rate the ride in My rides.</li></ol>
+  <h2>If you are driving</h2><ol><li>On Home, tap <a href="#/post">Offer a ride</a> and post a trip you are already making. Choose Now if you leave in the next 30 minutes.</li><li>Accept riders in <a href="#/trips">My rides</a>.</li><li>From an hour before you leave, open Live trip. Share your location and tap I'm on the way.</li><li>At pickup, type the rider's code. At the end, tap Dropped off.</li></ol>
   <h2>Why isn't my trip in my green savings?</h2><p>It counts only after the driver types the rider's code and taps Dropped off on the Live trip page.</p>
   <h2>Will my phone alert me?</h2><p>Only while this site is open with the screen on. You then get a message when a driver accepts, sets off, comes within about 500 metres, or arrives. With the site closed you get nothing, so check My rides.</p>
   <h2>How much can a driver ask for?</h2><p>The app sets the highest share by distance, so a trip shares its running cost and isn't a taxi. Drivers can ask for less. We take nothing and never handle the money.</p>
   <h2>Who are the other members?</h2><p>We check email addresses only, not identity, licences or insurance. Check for yourself, share your trip with someone at home, and call 112 in an emergency. You can report or block a member from the ride page or chat.</p>
   <h2>Put it on your home screen</h2><p>Android: open the Chrome menu, then Add to Home screen. iPhone: in Safari tap Share, then Add to Home Screen.</p></div>`;
 const OPEN = { privacy: privacyPage, help: helpPage }; // pages anyone can read
-const TITLES = { find: 'Find a ride', now: 'Ride now', ride: 'Ride', post: 'Offer a ride', edit: 'Edit ride', trips: 'My rides', chats: 'Chats', chat: 'Ride chat', live: 'Live trip', lost: 'Lost item', account: 'Profile', details: 'Your details', score: 'My rating', green: 'My green savings', stats: 'Weekly count', privacy: 'Privacy and safety', help: 'Help' };
+const TITLES = { find: 'Find a ride', now: 'Leaving now', ride: 'Ride', post: 'Offer a ride', edit: 'Edit ride', trips: 'My rides', chats: 'Chats', chat: 'Ride chat', live: 'Live trip', lost: 'Lost item', account: 'Profile', details: 'Your details', score: 'My rating', green: 'My green savings', stats: 'Weekly count', privacy: 'Privacy and safety', help: 'Help' };
 const PAGES = { find: findPage, now: nowPage, ride: ridePage, post: postPage, edit: editPage, trips: tripsPage, chats: chatsPage, chat: chatPage, live: livePage, lost: lostPage, account: accountPage, details: detailsPage, score: scorePage, green: greenPage, stats: statsPage };
 let ready = false, drawn = '';
 function render(moved) {
   const [name, ...args] = location.hash.replace(/^#\//, '').split('/').filter(Boolean);
   const signedUp = user && user.emailVerified && profile;
   const page = PAGES[name] ? name : 'find', keep = document.activeElement?.id;
+  if (moved && page !== 'post') N.day = null;
   if (moved && drawn === 'edit') C.from = C.to = P.from = P.to = null; // the edited ride's places are not a search
   let html;
   if (Object.hasOwn(OPEN, name)) html = OPEN[name]();
@@ -1542,7 +1553,8 @@ const acts = {
   recount() { stats = null; render(); },
   mode() { joining = !joining; render(); },
   swap() { F.dir = F.dir === 'out' ? 'back' : 'out'; F.date = null; render(); },
-  date(d) { F.date = d.val; render(); },
+  date(d) { F.date = d.val; if (drawn === 'now') go('#/find'); else render(); },
+  goNow(d) { goNow(d.val); },
   vehicle(d) { F.vehicle = d.val; render(); },
   nowMode(d) { N.mode = d.val; render(); },
   nowSwap() { [N.road.from, N.road.to] = [N.to, N.from]; render(); },
@@ -1689,6 +1701,8 @@ document.addEventListener('keydown', e => { const m = e.key === 'Escape' && $('.
 document.addEventListener('toggle', e => { if (!e.target.matches?.('.more')) return; if (e.target.open) $('div', e.target).scrollIntoView({ block: 'nearest' }); else refresh(); }, true);
 document.addEventListener('change', e => {
   if (e.target.matches('.showname')) P[e.target.value].hide = !e.target.checked;
+  if (e.target.name === 'goNow') { if (drawn === 'now') e.target.checked = true; else goNow('drive'); return; }
+  if (e.target.name === 'goDay') { N.day = e.target.value; go('#/post'); return; }
   if (e.target.matches('.come')) { P.come = e.target.checked; if (drawn === 'find') $('#cityfound').innerHTML = cityResults(); if (drawn === 'now') drawLive(); }
   if (e.target.id === 'fstop') { F.stop = +e.target.value; render(); }
   if (['n-from', 'n-to'].includes(e.target.id)) { N.road[e.target.id.slice(2)] = +e.target.value; drawLive(); if ($('#n-cost')) $('#n-cost').textContent = nowCost(); }
