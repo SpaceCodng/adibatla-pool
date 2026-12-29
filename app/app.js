@@ -248,7 +248,7 @@ async function dropPin(k, at) {
 }
 // Shows the result of a new choice without redrawing what is being typed.
 function cityChanged(quiet) {
-  drawPins(); look.open = false; look.id = null;
+  drawPins(); look.open = false; look.id = null; look.zoom = '';
   if (drawn === 'find') { F.date = null; const box = $('#cityfound'); if (box) keepPlace(() => box.innerHTML = cityResults()); }
   fold();
   drawPick(quiet);
@@ -590,8 +590,8 @@ const comes = k => k === 'from' && P.from && P.come;
 function matchCard(r, a, b, cta = seatButton(r, a, b), about = '') {
   const left = seatsLeft(r, a, b), hop = (k, i) => {
     const km = gap(myEnd(k), spotAt(r, i)), what = k === 'from' ? 'pickup' : 'drop';
-    const text = comes(k) ? 'They come to you' : km * 1.3 < .1 ? 'No walk' : `${metres(km)} walk`;
-    return `<li><b>${fmtTime(at(r, i))}</b><span>${spot(r, i)}</span><button type="button" class="walkto${km * 1.3 > 1.5 && !comes(k) ? ' long' : ''}" data-act="seeWalk" data-id="${r.id}" data-k="${k}" aria-label="${text}, show the ${what} on the map">${text}</button></li>`;
+    const text = comes(k) ? 'Comes to you' : km * 1.3 < .1 ? 'No walk' : `${metres(km)} walk`;
+    return `<li><b>${fmtTime(at(r, i))}</b><span>${comes(k) ? esc(P.from.name) : spot(r, i)}</span><button type="button" class="walkto${km * 1.3 > 1.5 && !comes(k) ? ' long' : ''}" data-act="seeWalk" data-id="${r.id}" data-k="${k}" aria-label="${text}, show the ${what} on the map">${text}</button></li>`;
   };
   return `<li class="card match" data-ride="${r.id}" data-a="${a}" data-b="${b}"><a class="ride" href="#/ride/${r.id}"><span class="who">${avatar(r.driverName)}<span><strong>${esc(r.driverName)}</strong> ${rating(r.driver)}<br><span class="soft">${icon(r.vehicle)}${kind(r)}, ${esc(r.model)}</span></span></span>
     <span class="right"><span class="cost">₹${fare(r, a, b)}</span><span class="soft">${left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : 'Full'}</span></span>${about && `<span class="eta">${about}</span>`}</a><ol class="hops">${hop('from', a)}${hop('to', b)}</ol><div class="cta">${cta}</div></li>`;
@@ -720,7 +720,7 @@ function askedPanel(q) {
   }
   if (!r) return `<div class="panel trip"><div class="sign-row"><h3>Ride with ${name}</h3>${tag}</div>${body}${foot('', buttons, more(what, items))}</div>`;
   const [a, b] = legOf(q, r);
-  return `<div class="panel trip">${tripHead(q.rideId, fmtTime(at(r, a)), tag, r.vehicle, `${name} is driving`, spot(r, a), spot(r, b))}<p class="liveline" data-live="${q.id}">${liveLine(q)}</p>
+  return `<div class="panel trip">${tripHead(q.rideId, fmtTime(at(r, a)), tag, r.vehicle, `${name} is driving`, pinOf(q) ? esc(pinOf(q).name) : spot(r, a), spot(r, b))}<p class="liveline" data-live="${q.id}">${liveLine(q)}</p>
     ${q.come && live(q) ? `<p class="soft">${icon('pin')} ${s === 'accepted' ? `${name} is coming to your pin.` : `You asked ${name} to come to your pin.`}</p>` : ''}${foot(`₹${fare(r, q.stop, q.drop)} share`, buttons, more(what, items))}${body}</div>`;
 }
 function riderPanel(q, r) {
@@ -923,7 +923,7 @@ async function leaflet() {
   return window.L;
 }
 function newMap(L, box) {
-  const m = L.map(box, { scrollWheelZoom: false });
+  const m = L.map(box, { scrollWheelZoom: false, zoomSnap: .5 });
   m.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
   return m;
@@ -1041,7 +1041,7 @@ function drawMatch(L, m, add, r, { a, b, line }) {
   }
   $('#picknote').hidden = !!line || routes.get('') !== undefined;
   const view = r.id + look.zoom + ends; if (view === pick.ends) return;
-  pick.ends = view; m.fitBounds(ends, { paddingTopLeft: [64, 100], paddingBottomRight: [64, 86], maxZoom: look.zoom ? 17 : 15, animate: !matchMedia('(prefers-reduced-motion: reduce)').matches });
+  pick.ends = view; m.fitBounds(ends, { paddingTopLeft: [64, 110], paddingBottomRight: [64, 68], maxZoom: look.zoom ? 17 : 15, animate: false }); // Leaflet drops a move that comes while another is still animating
 }
 
 // Sharing a position: only after the driver taps the button, only while this page stays open.
@@ -1622,7 +1622,7 @@ const slow = {
     if (!navigator.geolocation) throw new Say('This browser can\'t find your location.');
     const p = await askSpot().catch(e => { throw new Say(e.code === 1 ? 'Location is blocked. Allow it for this site in your browser settings, or type your area.' : 'Could not find your location. Type your area instead.'); });
     if (!$('#c-from')) return;
-    dropPin('from', [p.coords.latitude, p.coords.longitude]); drawPick(); if (P.from) pick.map?.setView(P.from.at, 16);
+    dropPin('from', [p.coords.latitude, p.coords.longitude]); drawPick(); if (P.from && !$('.folded')) pick.map?.setView(P.from.at, 16);
   },
   async askNow(d) {
     if (asked.some(q => q.drop != null && soon(q) && q.status === 'pending' && statusOf(q) === 'pending' && !gone(q))) throw new Say('You are waiting for another driver. Cancel that request first.');
@@ -1709,7 +1709,7 @@ document.addEventListener('change', e => {
   if (e.target.matches('.showname')) P[e.target.value].hide = !e.target.checked;
   if (e.target.name === 'goNow') { if (drawn === 'now') e.target.checked = true; else goNow('drive'); return; }
   if (e.target.name === 'goDay') { N.day = e.target.value; go('#/post'); return; }
-  if (e.target.matches('.come')) { P.come = e.target.checked; if (drawn === 'find') $('#cityfound').innerHTML = cityResults(); if (drawn === 'now') drawLive(); }
+  if (e.target.matches('.come')) { P.come = e.target.checked; look.zoom = ''; if (drawn === 'find') { keepPlace(() => $('#cityfound').innerHTML = cityResults()); drawPick(); } if (drawn === 'now') drawLive(); }
   if (e.target.id === 'fstop') { F.stop = +e.target.value; render(); }
   if (['n-from', 'n-to'].includes(e.target.id)) { N.road[e.target.id.slice(2)] = +e.target.value; drawLive(); if ($('#n-cost')) $('#n-cost').textContent = nowCost(); }
   const l = e.target.closest('[data-form=leave]');

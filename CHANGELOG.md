@@ -7,6 +7,11 @@ Newest first. Dates are when the change went to `main`, which publishes the site
 ### Changed
 - Find a ride, Now: in All Hyderabad, drivers leaving now are shown one at a time on the map too, with their road and your walk at each end. Swipe the cards sideways to compare them. This also works while drivers can see that you need a ride.
 
+### Fixed
+- When you ask the driver to come to your pin, the ride card names your place, not the listed place near it. So does My rides once you have the seat.
+- Ticking "Ask the driver to come to my pin" changes the map at once.
+- The map always shows both your pickup and your drop. After quick taps or swipes it could stay on the wrong spot.
+
 ## 29 December 2026, evening
 
 ### Added
