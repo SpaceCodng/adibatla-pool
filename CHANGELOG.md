@@ -2,7 +2,7 @@
 
 Newest first. Dates are when the change went to `main`, which publishes the site.
 
-## Not on the site yet
+## 29 December 2026, later that evening
 
 ### Changed
 - Find a ride, Now: in All Hyderabad, drivers leaving now are shown one at a time on the map too, with their road and your walk at each end. Swipe the cards sideways to compare them. This also works while drivers can see that you need a ride.
