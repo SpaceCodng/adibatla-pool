@@ -2,6 +2,15 @@
 
 Newest first. Dates are when the change went to `main`, which publishes the site.
 
+## Not on the site yet
+
+### Added
+- On All Hyderabad, once both places are chosen, the map shows the ride you are looking at: the driver's road, your pickup and drop, and the walk at each end. Swipe the cards sideways to compare rides. Tap a walk to zoom in on it.
+- My rides says how soon the driver reaches your pickup while they share their live location.
+
+### Changed
+- After choosing both places, the search folds into one line so that the map, the ride and the Request seat button fit on one screen. Tap Change to open it again.
+
 ## 29 December 2026
 
 ### Added

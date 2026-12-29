@@ -248,8 +248,9 @@ async function dropPin(k, at) {
 }
 // Shows the result of a new choice without redrawing what is being typed.
 function cityChanged(quiet) {
-  drawPins(); drawPick(quiet);
-  if (drawn === 'find') { F.date = null; const box = $('#cityfound'); if (box) keepPlace(() => box.innerHTML = cityResults()); }
+  drawPins(); look.open = false; look.id = null;
+  if (drawn === 'find') { F.date = null; const box = $('#cityfound'); if (box) keepPlace(() => box.innerHTML = cityResults()); fold(); }
+  drawPick(quiet);
   if (drawn === 'now') { drawLive(); if ($('#n-cost')) $('#n-cost').textContent = nowCost(); }
   const f = $('[data-form=postCity]'); if (f) syncCity(f, true);
 }
@@ -276,8 +277,15 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// With both places chosen, the boxes fold into one line, so the map and the ride card fit on one screen.
+// look: open is true while the boxes are unfolded again, id is the ride on the map, zoom is the walk being looked at.
+const look = { open: false, id: null, zoom: '' };
+const bothSet = () => C.from != null && C.to != null && C.from !== C.to;
+const folded = () => bothSet() && !look.open;
+const foldLine = () => look.open ? `<button type="button" class="linkish" data-act="unfold">Back to the map</button>` : `<button type="button" class="tripline" data-act="unfold"><span><span>${esc(inBox('from'))}</span><span>${esc(inBox('to'))}</span></span><b>Change</b></button>`;
+function fold() { const box = $('#cityfind'); if (!box) return; box.classList.toggle('folded', folded()); $('#tripline').innerHTML = bothSet() ? foldLine() : ''; }
 function cityFind() {
-  return `<div class="find">${homeTabs('find')}${alertBar()}<div class="search"><h1 class="sr">Find a ride</h1>${cityPickers('Pick me up at', 'Drop me at', true)}</div>
+  return `<div class="find${folded() ? ' folded' : ''}" id="cityfind">${homeTabs('find')}${alertBar()}<div id="tripline">${bothSet() ? foldLine() : ''}</div><div class="search"><h1 class="sr">Find a ride</h1>${cityPickers('Pick me up at', 'Drop me at', true)}</div>
   <div id="cityfound">${cityResults()}</div></div>`;
 }
 function cityResults() {
@@ -287,7 +295,7 @@ function cityResults() {
   const list = pool.filter(r => dayKey(start(r)) === day).sort((a, b) => start(a) - start(b));
   return `${dayPicker(days, keys, day)}
   ${resultsHead(list.length, date, set ? 'going your way ' : '')}${set ? '' : '<p class="soft">Choose two places to see only rides that pass your way.</p>'}
-  ${list.length ? board(`${day},${C.from},${C.to}`, list.map(r => { const [a, b] = set ? fit(r) : [r.from, r.to]; return rideCard(r, a, b, set ? seatButton(r, a, b) : seeRide(r), set ? `<br>Driving ${ends(r).join(' to ')}` : '', set ? walks(r, a, b) : ''); }))
+  ${list.length ? board(`${day},${C.from},${C.to}`, list.map(r => set ? matchCard(r, ...fit(r)) : rideCard(r, r.from, r.to, seeRide(r))))
   : `<div class="empty">${icon('road')}<h3>No rides ${set ? 'on this way ' : ''}yet</h3><p>Hyderabad has just opened. Offer your own trip, or tell drivers you need a ride now.</p><div class="actions"><a class="btn" href="#/post">Offer a ride</a><a class="btn plain" href="#/now">Ride now</a></div></div>`}`;
 }
 // On a city ride's own page, only places on that driver's way can be picked.
@@ -422,7 +430,7 @@ function syncFeeds() {
       feed.set(k, s.docs ? s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).reverse() : s.data() || {});
       // The rider's phone makes the pickup code once, as soon as the seat is accepted.
       if (k.startsWith('code/') && !s.exists()) D.setDoc(q, { code: String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0') }).catch(console.error);
-      if (k.startsWith('live/')) { nearAlert(); if (drawn === 'live') drawTrip(); } else refresh();
+      if (k.startsWith('live/')) { nearAlert(); if (drawn === 'live') drawTrip(); if (drawn === 'trips') drawLiveLines(); } else refresh();
     }, e => { console.error(e); feeds.delete(k); feed.delete(k); }));
   });
 }
@@ -561,6 +569,48 @@ function rideCard(r, a, b, cta, about = '', more = '') {
   return `<li class="card"><a class="ride" href="#/ride/${r.id}"><span class="who">${avatar(r.driverName)}<span><strong>${esc(r.driverName)}</strong> ${rating(r.driver)}<br><span class="soft">${icon(r.vehicle)}${kind(r)}, ${esc(r.model)}${about}</span>${more}</span></span>
     ${leg(at(r, a), spot(r, a), at(r, b), spot(r, b))}<span class="right"><span class="cost">₹${fare(r, a, b)}</span><span class="soft">${left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : 'Full'}</span></span></a><div class="cta">${cta}</div></li>`;
 }
+// A ride that passes this rider's way. The map above draws the card in view, so it says little more than the times and the walks.
+const metres = km => km * 1.3 < .1 ? 'right there' : km * 1.3 < 1 ? `${Math.round(km * 130) * 10} m` : `${(km * 1.3).toFixed(1)} km`;
+const myEnd = k => P[k] ? P[k].at : PLACES[C[k]].slice(1, 3);
+const comes = k => k === 'from' && P.from && P.come;
+function matchCard(r, a, b) {
+  const left = seatsLeft(r, a, b), hop = (k, i) => {
+    const km = gap(myEnd(k), spotAt(r, i)), what = k === 'from' ? 'pickup' : 'drop';
+    const text = comes(k) ? 'They come to you' : km * 1.3 < .1 ? 'No walk' : `${metres(km)} walk`;
+    return `<li><b>${fmtTime(at(r, i))}</b><span>${spot(r, i)}</span><button type="button" class="walkto${km * 1.3 > 1.5 && !comes(k) ? ' long' : ''}" data-act="seeWalk" data-id="${r.id}" data-k="${k}" aria-label="${text}, show the ${what} on the map">${text}</button></li>`;
+  };
+  return `<li class="card match" data-ride="${r.id}" data-a="${a}" data-b="${b}"><a class="ride" href="#/ride/${r.id}"><span class="who">${avatar(r.driverName)}<span><strong>${esc(r.driverName)}</strong> ${rating(r.driver)}<br><span class="soft">${icon(r.vehicle)}${kind(r)}, ${esc(r.model)}</span></span></span>
+    <span class="right"><span class="cost">₹${fare(r, a, b)}</span><span class="soft">${left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : 'Full'}</span></span></a><ol class="hops">${hop('from', a)}${hop('to', b)}</ol><div class="cta">${seatButton(r, a, b)}</div></li>`;
+}
+// The card in view: the one swiped to on a phone, the one pointed at where cards are stacked.
+function cardInView() {
+  const box = $('#cityfound .swipe'), cards = box ? [...box.children] : [];
+  if (cards.length > 1 && getComputedStyle(box).display === 'flex') return cards[Math.min(cards.length - 1, Math.round(box.scrollLeft / (cards[1].offsetLeft - cards[0].offsetLeft)))];
+  return cards.find(c => c.dataset.ride === look.id) || cards[0];
+}
+function lookAt(id) { if (look.id === id) return; look.id = id; look.zoom = ''; drawPick(); }
+addEventListener('scroll', e => { if (e.target.matches?.('#cityfound .swipe')) { const c = cardInView(); if (c?.dataset.ride) lookAt(c.dataset.ride); } }, { capture: true, passive: true });
+for (const type of ['pointerover', 'focusin']) document.addEventListener(type, e => { const c = e.target.closest?.('.card.match'); if (c && getComputedStyle(c.parentElement).display !== 'flex') lookAt(c.dataset.ride); });
+// The streets a ride takes, from OSRM, a free route service over OpenStreetMap. Only the driver's places as every member
+// sees them and the listed pickup and drop are sent, never a rider's own pin. Asked once the swiping stops.
+const ROUTES = 'https://router.project-osrm.org/route/v1/driving/';
+const routes = new Map(); let routeWait = 0;
+function streets(points) {
+  const path = points.filter((p, i) => !i || gap(p, points[i - 1]) > .03).map(p => `${p[1]},${p[0]}`).join(';');
+  if (routes.has(path) || !path.includes(';')) return routes.get(path);
+  clearTimeout(routeWait);
+  routeWait = setTimeout(async () => {
+    if (routes.has(path)) return;
+    routes.set(path, null); // asked, no answer yet
+    try {
+      const r = await fetch(`${ROUTES}${path}?overview=full&geometries=geojson`, { signal: AbortSignal.timeout(8000), referrerPolicy: 'origin' });
+      const line = r.ok && (await r.json()).routes?.[0]?.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+      if (!line) throw Error('Routes answered ' + r.status);
+      routes.set(path, line); drawPick();
+    } catch (e) { console.error(e); setTimeout(() => routes.delete(path), 3e4); } // the straight line stays; a later look asks again
+  }, 450);
+  return null;
+}
 const seeRide = r => `<a class="btn plain" href="#/ride/${r.id}">See this ride</a>`;
 function seatButton(r, from, to = '') {
   const q = asked.find(x => x.rideId === r.id && x.status !== 'cancelled');
@@ -634,6 +684,13 @@ function tripButtons(r, chat, lost) {
   if (r && tripOn(r) && chat) return liveLink(r) + chatIcon('chat/' + r.id);
   return chat ? chatLink('chat/' + r.id, 'Open chat') : lost;
 }
+// On My rides: how far the driver is, while they share a live location.
+function liveLine(q) {
+  const r = rideBy(q.rideId); if (!r || statusOf(q) !== 'accepted' || ['here', 'done'].includes(q.step) || !tripOn(r) || !spotOf(r)) return '';
+  const [a, b] = legOf(q, r); return `${icon('pin')}<strong>Live</strong> ${q.step === 'riding' ? etaText(r, b, at(r, b), 'Reaching') : etaText(r, a, at(r, a), 'At your pickup', pinOf(q))}`;
+}
+const drawLiveLines = () => document.querySelectorAll('[data-live]').forEach(p => { const q = asked.find(x => x.id === p.dataset.live); if (q) p.innerHTML = liveLine(q); });
+setInterval(() => { if (drawn === 'trips') drawLiveLines(); }, 3e4);
 function askedPanel(q) {
   const r = rideBy(q.rideId), s = statusOf(q), name = esc(q.driverName), soon = !gone(q), tag = s === 'accepted' ? stepTag(q) : statusTag(s), what = `More about the ride with ${name}`;
   let body = '', buttons = '', items = '';
@@ -649,7 +706,7 @@ function askedPanel(q) {
   }
   if (!r) return `<div class="panel trip"><div class="sign-row"><h3>Ride with ${name}</h3>${tag}</div>${body}${foot('', buttons, more(what, items))}</div>`;
   const [a, b] = legOf(q, r);
-  return `<div class="panel trip">${tripHead(q.rideId, fmtTime(at(r, a)), tag, r.vehicle, `${name} is driving`, spot(r, a), spot(r, b))}
+  return `<div class="panel trip">${tripHead(q.rideId, fmtTime(at(r, a)), tag, r.vehicle, `${name} is driving`, spot(r, a), spot(r, b))}<p class="liveline" data-live="${q.id}">${liveLine(q)}</p>
     ${q.come && live(q) ? `<p class="soft">${icon('pin')} ${s === 'accepted' ? `${name} is coming to your pin.` : `You asked ${name} to come to your pin.`}</p>` : ''}${foot(`₹${fare(r, q.stop, q.drop)} share`, buttons, more(what, items))}${body}</div>`;
 }
 function riderPanel(q, r) {
@@ -919,7 +976,10 @@ async function drawPick(quiet) {
   box.hidden = !on; if (!on) return;
   const drive = drawn === 'post' || (drawn === 'now' && N.mode === 'drive'), names = { from: drive ? 'Start' : 'Pickup', to: drive ? 'End' : 'Drop' };
   const busy = drawn === 'now' && (drive ? myNow() : onTrip() || myWant()); // an active post can't be changed from the map
-  $('#pickbar').hidden = !city || !!busy;
+  const card = drawn === 'find' && city && folded() ? cardInView() : null, ride = card?.dataset.ride && rideBy(card.dataset.ride);
+  if (ride) look.id = ride.id;
+  box.classList.toggle('tall', drawn === 'find' && city && folded());
+  $('#pickbar').hidden = !city || !!busy || drawn === 'find' && folded();
   for (const k of ['from', 'to']) { $('#p-' + k).textContent = names[k]; $('#p-' + k).setAttribute('aria-pressed', side === k); }
   try { await (pick.loading ??= leaflet().then(L => {
     const m = newMap(L, $('#pickmap')).setView([17.41, 78.46], 11); pick.map = m; pick.layer = L.layerGroup().addTo(m);
@@ -932,22 +992,42 @@ async function drawPick(quiet) {
   // On Now: how many people start from each place. Their chosen place, never a phone's position.
   const crowd = new Map();
   if (drawn === 'now') for (const o of drive ? wanted.filter(w => isCity(w) === city && fresh(w) && w.id !== user.uid && !isBlocked(w.id)) : rides.filter(r => isNow(r) && isCity(r) === city && soon(r) && !gone(r) && !isBlocked(r.driver) && r.driver !== user.uid)) crowd.set(o.from, (crowd.get(o.from) || 0) + 1);
-  const key = JSON.stringify([city, drawn, drive, !!busy, spots, [...crowd]]); if (key === pick.key && !(quiet === true)) return;
-  pick.key = key; pick.layer.clearLayers(); m.invalidateSize({ animate: false }); // it may have been hidden until now
+  const trip = ride && { a: +card.dataset.a, b: +card.dataset.b }; if (trip) trip.line = streets([ride.from, trip.a, trip.b, ride.to].map(i => spotAt(ride, i)));
+  const key = JSON.stringify([city, drawn, drive, !!busy, spots, [...crowd], !!ride && [ride.id, trip.a, trip.b, !!trip.line, look.zoom, !!P.come], folded()]); if (key === pick.key && !(quiet === true)) return;
+  pick.key = key; pick.layer.clearLayers(); $('#picknote').hidden = true; m.invalidateSize({ animate: false }); // it may have been hidden until now
   const add = o => o.addTo(pick.layer), line = (a, dash) => add(L.polyline(a, { color: '#15171a', weight: dash ? 3 : 4, opacity: .8, dashArray: dash ? '2 7' : null, interactive: false }));
   if (!city) { line(ROAD); STOP_AT.forEach((p, i) => add(L.circleMarker(p, { radius: 5, color: '#15171a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(STOPS[i].name))); }
   for (const [i, n] of crowd) { const p = spotAt({ area: city && 'city' }, i), what = drive ? n === 1 ? 'rider waits' : 'riders wait' : n === 1 ? 'driver starts' : 'drivers start'; add(L.marker(p, { icon: L.divIcon({ className: 'carpin', html: icon(drive ? 'person' : 'car') + (n > 1 ? `<b>${n}</b>` : ''), iconSize: [36, 36] }), alt: `${n} ${what} at ${spot({ area: city && 'city' }, i)}` }).bindTooltip(`${n} ${what} at ${spot({ area: city && 'city' }, i)}`)); }
+  if (ride) { drawMatch(L, m, add, ride, trip); return; }
   const mid = k => spots[k].meet || spots[k].at;
   if (city && spots.from && spots.to) line([mid('from'), mid('to')]);
   for (const k of ['from', 'to']) if (spots[k]) {
     const { at: p, meet } = spots[k];
     if (meet) { line([p, meet], true); add(L.circleMarker(meet, { radius: 7, color: '#15171a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(PLACES[x[k]][0], { direction: 'bottom' })); }
-    const mark = add(L.marker(p, { draggable: city && !busy, zIndexOffset: 500, alt: names[k], keyboard: false, icon: L.divIcon({ className: `pinmark ${k}`, html: `<span>${names[k]}</span><i></i><b></b>`, iconSize: [90, 54], iconAnchor: [45, 47] }) }));
+    const mark = add(L.marker(p, { draggable: city && !busy && !(drawn === 'find' && folded()), zIndexOffset: 500, alt: names[k], keyboard: false, icon: L.divIcon({ className: `pinmark ${k}`, html: `<span>${names[k]}</span><i></i><b></b>`, iconSize: [90, 54], iconAnchor: [45, 47] }) }));
     mark.on('dragend', () => { const t = mark.getLatLng(); side = k; dropPin(k, [t.lat, t.lng]); });
   }
   const all = Object.values(spots).flatMap(s => s.meet ? [s.at, s.meet] : [s.at]), ends = JSON.stringify([city, all]);
   if (ends !== pick.ends && !quiet) { if (all.length > 1) m.fitBounds(all, { paddingTopLeft: [50, 105], paddingBottomRight: [50, 46], maxZoom: 15, animate: false }); else if (all.length) m.setView(all[0], 15, { animate: false }); else m.setView([17.41, 78.46], 11, { animate: false }); }
   pick.ends = ends;
+}
+
+// One ride against this rider's own trip: the driver's road, where to get on and off, and the walk at each end.
+function drawMatch(L, m, add, r, { a, b, line }) {
+  const way = line || [r.from, a, b, r.to].map(i => spotAt(r, i)), ends = [];
+  add(L.polyline(way, { color: '#fff', weight: 9, opacity: .9, interactive: false }));
+  add(L.polyline(way, { color: '#15171a', weight: line ? 5 : 3, opacity: line ? .9 : .45, interactive: false }));
+  const label = (p, cls, html, side) => add(L.marker(p, { interactive: false, keyboard: false, zIndexOffset: cls.includes('meet') ? 600 : 400, icon: L.divIcon({ className: `tag-at ${cls} ${side}`, html, iconSize: [0, 0] }) }));
+  const spots = { from: spotAt(r, a), to: spotAt(r, b) }, above = spots.from[0] >= spots.to[0]; // the northern label goes up, the southern one down, so they never cover each other
+  for (const k of ['from', 'to']) {
+    const me = myEnd(k), meet = comes(k) ? me : spots[k], km = gap(me, meet), side = (k === 'from') === above ? 'up' : 'down', far = km * 1.3 >= .1;
+    if (far) { add(L.polyline([me, meet], { color: '#15171a', weight: 4, opacity: .75, dashArray: '2 9', interactive: false })); label(me, 'mine ' + k, `<i></i><span>${k === 'from' ? 'Your start' : 'Your end'}</span>`, (me[0] >= meet[0]) ? 'up' : 'down'); }
+    label(meet, 'meet ' + k, `<i></i><span>${k === 'from' ? 'Pickup' : 'Drop'}<small>${comes(k) ? 'at your pin' : far ? metres(km) : 'no walk'}</small></span>`, far && Math.abs(me[0] - meet[0]) > 1e-4 ? me[0] >= meet[0] ? 'down' : 'up' : side);
+    if (!look.zoom || look.zoom === k) ends.push(me, meet);
+  }
+  $('#picknote').hidden = !!line || routes.get('') !== undefined;
+  const view = r.id + look.zoom + ends; if (view === pick.ends) return;
+  pick.ends = view; m.fitBounds(ends, { paddingTopLeft: [64, 100], paddingBottomRight: [64, 86], maxZoom: look.zoom ? 17 : 15, animate: !matchMedia('(prefers-reduced-motion: reduce)').matches });
 }
 
 // Sharing a position: only after the driver taps the button, only while this page stays open.
@@ -1277,7 +1357,7 @@ const privacyPage = () => `<div class="prose"><a class="back" href="#/${user ? '
   <p>This is a small trial for people sharing rides in Hyderabad, including the LB Nagar to Adibatla road. It is not a taxi service and is not connected to any employer.</p>
   <h2>What we store</h2><ul><li>Your email, name, mobile number, optional UPI ID and usual stop</li><li>Rides you offer, seats you ask for, and "I need a ride" posts</li><li>Chat messages, ratings, people you block, and reports you send</li></ul>
   <h2>Who can see it</h2><ul><li><strong>All signed-in members:</strong> your name, your average rating and the details of rides you offer, including the stops and time of a live ride. If you pick a building or drop a pin as your start or end of an All Hyderabad ride, they see its name and where it is to about 100 metres, unless you untick it.</li><li><strong>If you tap Tell drivers I need a ride:</strong> every signed-in member can see your name and the two places you chose for 30 minutes, including someone you blocked. They can't offer you a seat or message you. It uses the places you choose, not your phone's location.</li><li><strong>A driver and a rider they accept:</strong> the rider sees the driver's UPI ID. Each sees the other's mobile number only if its owner taps Share my number. The app hides both again two days after the ride, or if the seat is cancelled. Someone may still have saved them.</li><li><strong>Live location:</strong> off until a driver taps Share my location on a ride. Then only that ride's accepted riders see it, until they are dropped off or 1 hour after the expected arrival. We keep only the latest position. It is deleted when sharing stops, or when the driver next opens the app if the page was closed. </li><li><strong>Your pins:</strong> an exact spot you search for, tap on the map or set with Use my location stays on your phone. When you look for a ride, others see only the closest place in our list. When you offer one, they see the name of the place you picked and where it is to about 100 metres, and you can turn that off. If you tick Ask the driver to come to my pin, drivers see roughly how far it is from that place, and only the driver who has accepted you sees the exact spot, until you are dropped off or 4 hours after the start. We delete it when the seat is cancelled, or when you next open the app after the ride.</li><li><strong>Pickup code:</strong> only the rider sees it, until the driver enters it.</li><li><strong>Ride chat:</strong> the driver and every accepted rider on that ride, including messages sent before they joined. It closes 1 hour after the expected arrival.</li><li><strong>Lost item chat:</strong> only that rider and driver, until 2 days after the ride started.</li><li><strong>The organiser:</strong> can see stored data, including chats, to run the trial and look into reports. If you report a lost item, we may call or email you about it.</li></ul>
-  <p>Data is stored with Google Firebase, with the database in Mumbai. We don't sell it or use it for ads. The map pictures come from OpenStreetMap, which sees your internet address and the area shown, but not your name or account. Building search and street names come from Photon, a free service by komoot in Germany. It sees your internet address and the words you type in a place box, or the position of a pin you drop, but not your name or account. If you tap a Google Maps button, Google Maps opens with the pickup and drop places of that trip.</p>
+  <p>Data is stored with Google Firebase, with the database in Mumbai. We don't sell it or use it for ads. The map pictures come from OpenStreetMap, which sees your internet address and the area shown, but not your name or account. Building search and street names come from Photon, a free service by komoot in Germany. It sees your internet address and the words you type in a place box, or the position of a pin you drop, but not your name or account. The road a driver takes comes from OSRM, a free route service. It sees your internet address, the start and end that driver shows to members, and the pickup and drop from our list, but never your own pin or who anyone is. If you tap a Google Maps button, Google Maps opens with the pickup and drop places of that trip.</p>
   <h2>Green savings</h2><p>Your phone works these out from your own finished trips. Other members can't see your total. Your certificate shows your name, so only people you send it to will see it. If someone you travelled with deletes their account, that trip goes away and your total drops.</p>
   <h2>Deleting your data</h2><p>Open Profile, then Delete my account. This removes your login, profile, rides, requests, "I need a ride" post, messages and block list. Until then, closed chats are hidden from members but stay stored. An old "I need a ride" post stays stored until you next open the app. Ratings you gave others stay, without your name. Reports are kept so the organiser can act on them.</p>
   <h2>Stay safe</h2><ul><li>We check email addresses, not identity, driving licences or insurance. Check these yourself.</li><li>Match the vehicle and the person before you get in, and tell someone your trip.</li><li>Always wear a helmet on a bike and a seat belt in a car.</li><li>Pay only your share of the cost, and never share an OTP or UPI PIN.</li><li>In an emergency, call 112.</li></ul>
@@ -1478,6 +1558,8 @@ acts.bump = d => {
   const i = document.getElementById(d.for), by = +d.by, n = +i.value, to = by > 0 ? Math.floor(n / by) * by + by : Math.ceil(n / -by) * -by + by;
   i.value = Math.min(+i.max, Math.max(+i.min, to)); i.dispatchEvent(new Event('change', { bubbles: true }));
 };
+acts.unfold = () => { look.open = !look.open; fold(); drawPick(); scrollTo(0, 0); $('#tripline button').focus({ preventScroll: true }); };
+acts.seeWalk = d => { look.id = d.id; look.zoom = look.zoom === d.k ? '' : d.k; look.open = false; fold(); drawPick(); scrollTo(0, 0); };
 acts.side = d => { side = d.val; drawPick(); toast(`Tap the map to set your ${$('#p-' + side).textContent.toLowerCase()}`); };
 const wantPin = () => 'pin:' + user.uid;
 const slow = {
