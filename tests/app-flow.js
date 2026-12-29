@@ -61,7 +61,7 @@ export default async function flow() {
     await join('rider', { name: 'Riya Rider', phone: '9000000002', upi: '' });
     ck('no weekly count link for members', (await nav('#/account'), !$('a[href="#/stats"]'))); ck('invite and help are in the menu', !!$('[data-act=invite]') && !!$('.menu a[href="#/help"]')); await nav('#/help'); ck('help page opens with its own title', text().includes('If you are driving') && document.title.startsWith('Help')); await nav('#/account');
     await nav('#/stats'); ck('weekly count is closed to members', text().includes('Only the organiser') && !$('.counts')); await nav('#/find');
-    if (!text().includes('to\nAdibatla')) await click('#swap');
+    if ($('.way').dataset.dir !== 'out') await click('#swap');
     await wait('rides listed', () => text().includes('Dana <b>Driver')); ck('rider sees the ride, names shown as plain text', !$('.who strong b'));
     ck('further place shows in the list as plain text', text().includes('Coming from Koti <i>stand') && !$('#app i'));
     ck('edit shows for riders', text().includes('Red i20'));
@@ -86,8 +86,9 @@ export default async function flow() {
     await signIn('driver'); await nav('#/trips'); await wait('request again', () => $('[data-act=accept]')); await click('[data-act=accept]'); await wait('accepted', () => $('a[href^="#/chat/"]')); await wait('contact card', () => $('[data-act=share]')); ck('asking again starts with numbers hidden', !text().includes('9000000002') && !text().includes('Hide my number'));
     await click('a[href^="#/chat/"]'); await wait('empty chat', () => text().includes('No messages yet')); send('message'); await wait('empty refused', () => $('.chat .error').innerText.includes('Type a message'));
     fill({ text: 'At pillar 12 <img src=x onerror=window.pwn=1>' }); send('message'); await wait('sent', () => $$('#msgs li.me').length === 1); ck('chat message shows as plain text', $('#msgs').innerText.includes('<img src=x') && !window.pwn && $('#msg').value === ''); await signOut();
-    await signIn('rider'); await wait('unread badge', () => $('#badge').innerText === '1'); await nav('#/trips'); await wait('unread on card', () => text().includes('1 new')); ck('rider sees an unread count', true);
-    await click('a[href^="#/chat/"]'); await wait('message', () => $('#msgs')?.innerText.includes('At pillar 12')); ck('chat page names the other people', !!$('#with').innerText.trim() && $$('#others details').length > 0); ck('driver is labelled, badge clears', $('#msgs').innerText.includes('(driver)') && $('#badge').hidden);
+    await signIn('rider'); await wait('unread badge', () => $('#chatbadge').innerText === '1'); await nav('#/chats'); await wait('chat in the list', () => $('#chatlist a[href^="#/chat/"]')); ck('chat list shows the last message as plain text', $('#chatlist').innerText.includes('At pillar 12 <img src=x') && !window.pwn);
+    for (const [words, n] of [['nobody', 0], ['pillar', 1]]) { $('#chatsearch').value = words; $('#chatsearch').dispatchEvent(new Event('input', { bubbles: true })); ck(`chat search for ${words}`, $$('#chatlist a').length === n); } await nav('#/trips'); await wait('unread on card', () => text().includes('1 new')); ck('rider sees an unread count', true);
+    await click('a[href^="#/chat/"]'); await wait('message', () => $('#msgs')?.innerText.includes('At pillar 12')); ck('chat page names the other people', !!$('#with').innerText.trim() && $$('#others details').length > 0); ck('driver is labelled, badge clears', $('#msgs').innerText.includes('(driver)') && $('#chatbadge').hidden);
     $('#msg').value = 'half typed'; await setTimeCheck(); fill({ text: 'Coming' }); send('message'); await wait('reply', () => $$('#msgs li.me').length === 1); await signOut();
 
     const was = await shift(ride, new Date(Date.now() - 60 * 6e4).toISOString());
@@ -98,7 +99,7 @@ export default async function flow() {
     await signIn('driver'); await nav('#/trips'); await wait('driver lost link', () => $('a[href^="#/lost/"]')); await click('a[href^="#/lost/"]'); await wait('lost message', () => $('#msgs')?.innerText.includes('blue bag')); ck('driver reads the lost item message', true);
     await nav('#/trips'); await wait('driver rating form', () => $('[data-form=rate]')); pick('stars', 5); send('rate'); await wait('rated back', () => text().includes('You gave Riya Rider')); ck('driver rates the rider', true); await signOut();
     await shift(ride, new Date(Date.now() - 120 * 6e4).toISOString());
-    await signIn('rider'); await nav('#/chat/' + ride); await wait('closed', () => text().includes('This chat is closed')); await nav('#/trips'); await wait('lost still open', () => $('a[href^="#/lost/"]')); ck('ride chat closes, lost item stays', !$('a[href^="#/chat/"]')); await signOut();
+    await signIn('rider'); await nav('#/chat/' + ride); await wait('closed', () => text().includes('This chat is closed')); await nav('#/trips'); ck('a finished ride leaves Upcoming', !$('.trip')); await nav('#/trips/done'); await wait('lost still open', () => $('a[href^="#/lost/"]')); ck('ride chat closes, lost item stays', !$('a[href^="#/chat/"]')); await signOut();
     await shift(ride, was); await signIn('driver'); await nav('#/trips'); await wait('ride back', () => $(`[data-act=cancelRide][data-id="${ride}"]`));
     await click(`[data-act=cancelRide][data-id="${ride}"]`); await wait('one ride left', () => $$('[data-act=cancelRide]').length === 1); await signOut();
 
