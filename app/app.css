@@ -186,10 +186,16 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; margin: 0; }
 .trip > .actions .btn { flex: 1 1 auto; padding: 0 12px; } .trip .btn .tag { padding: 3px 8px; }
 .ends { list-style: none; margin: 14px 0 0 !important; padding: 0; display: grid; gap: 8px; } .ends li { position: relative; padding-left: 26px; font-weight: 600; line-height: 1.35; }
 .ends li::before { content: ""; position: absolute; left: 0; top: 4px; width: 13px; height: 13px; border: 3.5px solid var(--go); border-radius: 50%; } .ends li + li::before { border-color: var(--stop); border-radius: 3px; } .ends li:first-child::after { content: ""; position: absolute; left: 6px; top: 20px; height: calc(100% - 9px); border-left: 2px dotted var(--edge); }
-.price { padding-top: 12px; border-top: 1px solid var(--line); color: var(--soft); } .linkish.give { color: var(--red); }
+.foot { display: flex; align-items: center; gap: 8px; margin-top: 14px !important; min-height: 61px; padding-top: 12px; border-top: 1px solid var(--line); } .price { flex: 1; color: var(--soft); white-space: nowrap; } .foot .btn { padding: 0 18px; } .linkish.give { color: var(--red); }
+.btn.round { position: relative; width: 48px; padding: 0; } .round b { position: absolute; top: -6px; right: -6px; min-width: 20px; padding: 0 5px; border-radius: 99px; background: var(--alert); color: #fff; font-size: 13px; line-height: 20px; text-align: center; }
+.state { display: flex; align-items: center; gap: 2px; flex: none; }
+/* The three dots. */
+.more { position: relative; flex: none; margin-right: -8px; } .more > summary { display: grid; place-items: center; width: 44px; height: 48px; border-radius: 14px; list-style: none; } .more > summary::-webkit-details-marker { display: none; } .more > summary .ic { width: 24px; height: 24px; } .more[open] > summary { background: var(--tint); }
+.more > div { position: absolute; z-index: 5; right: 8px; top: calc(100% + 4px); display: grid; justify-items: start; width: min(290px, calc(100vw - 72px)); padding: 10px 16px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgb(21 23 26 / .2); scroll-margin: 16px 0 96px; }
+.more .linkish { min-height: 46px; font-weight: 600; text-decoration: none; } .more .links, .more .share { display: grid; } .more dl { padding: 6px 0; } .more .panel { width: 100%; margin: 0; padding: 10px 0; border: 0; background: none; } .more .btn { margin: 4px 0; }
 .missed { margin-top: 28px; text-align: center; } .missed a { display: inline-block; padding: 10px; font-weight: 600; text-underline-offset: 3px; }
 .fab { display: flex; width: max-content; align-items: center; gap: 10px; min-height: 54px; margin: 20px auto 0; padding: 0 24px 0 20px; border-radius: 99px; background: var(--black); color: #fff; font-weight: 700; text-decoration: none; } .fab:hover { background: #33373d; }
-@media (max-width: 759px) { .fab { position: fixed; z-index: 5; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); margin: 0; box-shadow: 0 6px 20px rgb(21 23 26 / .28); } [data-page=trips]:has(.fab) main { padding-bottom: 160px !important; } }
+@media (max-width: 759px) { .fab { position: fixed; z-index: 4; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); margin: 0; box-shadow: 0 6px 20px rgb(21 23 26 / .28); } [data-page=trips]:has(.fab) main { padding-bottom: 160px !important; } }
 
 .score { font-size: 26px; } .score .soft { font-size: 16px; }
 .green { position: relative; display: grid; gap: 4px; margin-top: 14px; padding: 18px 48px 18px 18px; border-radius: var(--r); background: #dff3e7; color: #06361f; text-decoration: none; }
@@ -227,6 +233,19 @@ summary { cursor: pointer; min-height: 28px; font-weight: 600; }
 .stars label { padding: 6px; cursor: pointer; border-radius: 8px; } .stars .ic { display: block; width: 34px; height: 34px; margin: 0; fill: #fff; stroke: var(--edge); }
 .stars input:checked + label .ic, .stars label:has(~ input:checked) .ic { fill: #f8c81c; stroke: #a87800; }
 .stars label:hover .ic { stroke: #a87800; }
+
+/* ---------- offer form ---------- */
+.offer > * + * { margin-top: 10px; } .offer > .group { margin: 24px 0 8px; } .offer > .group + * { margin-top: 0; } .offer > .group:first-child { margin-top: 18px; } .offer > .field, .offer > .fromto { margin-top: 14px; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 68px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 16px; } .line label { flex: 1; min-width: 0; line-height: 1.3; } .line label .soft { display: block; font-weight: 400; } .line label .soft:empty { display: none; }
+.line :is(select, input[type=time]) { width: auto; max-width: 62%; min-height: 50px; border: 0; border-radius: 12px; background: var(--tint); padding: 0 12px; font-weight: 650; }
+.stepper { display: flex; align-items: center; } .stepper button { width: 50px; height: 50px; border: 0; border-radius: 14px; background: var(--tint); font-size: 22px; font-weight: 700; cursor: pointer; } .stepper button:disabled { cursor: default; opacity: .4; }
+.stepper input[type=number] { width: 58px; min-height: 50px; padding: 0; border: 0; background: none; font: 700 19px/1 var(--display); text-align: center; appearance: textfield; } .stepper input::-webkit-inner-spin-button { appearance: none; }
+.choice.slide { display: grid; grid-template-columns: 1fr 1fr; gap: 0; padding: 4px; border-radius: 14px; background: var(--tint); } .slide span { gap: 8px; min-height: 48px; border: 0; border-radius: 11px; color: var(--soft); font-weight: 600; } .slide input:checked + span { background: #fff; color: var(--ink); font-weight: 700; box-shadow: 0 1px 4px rgb(21 23 26 / .16); }
+.choice.pick { display: grid; grid-template-columns: repeat(4, auto); } .pick span { min-width: 0; padding: 0 8px; border-color: var(--line); border-radius: 99px; font-weight: 600; white-space: nowrap; }
+/* What will be posted, and the button. It stays in view above the tabs. */
+.save { position: sticky; z-index: 3; bottom: 0; display: grid; gap: 8px; margin: 20px -16px 0 !important; padding: 10px 16px 14px; border-top: 1px solid var(--line); background: #fff; } #sum { text-align: center; font-size: 15px; } .save .error { text-align: center; }
+@media (max-width: 759px) { .save { bottom: calc(62px + env(safe-area-inset-bottom)); } [data-page=post] main { padding-bottom: 62px !important; } }
+html:has([data-page=post]) { scroll-padding-bottom: 200px; }
 
 /* ---------- chat, privacy, count ---------- */
 .chat ul { list-style: none; margin: 0; padding: 0 2px 4px; display: flex; flex-direction: column; gap: 12px; min-height: 180px; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }

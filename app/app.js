@@ -268,23 +268,38 @@ function cityAskBox(r) {
 const askCost = (r, a, b) => covers(r, a, b) ? `<strong>₹${fare(r, a, b)}</strong> cost share, paid straight to ${esc(r.driverName)}.` : 'Those two places don\'t fit this trip. Choose a drop further along the way.';
 
 function cityPost() {
-  return `<div class="slim">${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">Share a seat on a trip you are already making, anywhere in Hyderabad. Leaving in the next 30 minutes? Use Ride now.</p>
-  <form class="panel" data-form="postCity" novalidate>${cityPickers('You start at', 'You are going to')}
-    <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', true)}${radio('vehicle', 'bike', 'Bike')}</div></fieldset>
-    ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
-    ${field('time', 'You leave at', 'time', 'value="08:30"')}
-    <fieldset><legend>Days</legend><div class="choice week">${week().map(d => radio('days', dayKey(d), `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`, false, 'checkbox')).join('')}</div></fieldset>
-    <div class="two"><div class="field" id="f-seats"><label for="seats">Free seats</label><select id="seats" name="seats">${[1, 2, 3, 4, 5, 6].map(n => `<option ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select></div>${field('cost', 'Cost per seat, whole trip (₹)', 'number', 'inputmode="numeric" min="0" step="1"')}</div>
-    <p class="soft" id="h-cost"></p>
-    <label class="check" id="f-helmet"><input type="checkbox" name="helmet"> <span>I carry a spare helmet</span></label>
-    ${field('note', 'Note (optional)', 'text', 'maxlength="120" placeholder="Which route you take"', 'All members can read this, so leave out your phone number.')}
-    ${error}<button class="btn wide">Offer this ride</button></form></div>`;
+  return offerForm('postCity', 'Share a seat on a trip you are already making, anywhere in Hyderabad. Riders going part of the way pay less.', cityPickers('You start at', 'You are going to'), '');
 }
 function syncCity(f, reset) {
   const bike = f.vehicle.value === 'bike', max = cityMax(f.vehicle.value, +f.seats.value, C.from, C.to);
   $('#f-seats').hidden = bike; $('#f-helmet').hidden = !bike;
   if (reset || (max && +f.cost.value > max)) f.cost.value = max || '';
-  $('#h-cost').textContent = max ? `About ${cityKm(C.from, C.to).toFixed(0)} km and ${cityMin(C.from, C.to)} min. Up to ₹${max} a seat, so it stays cost sharing. Riders going part of the way pay less.` : 'Choose your two places to see the highest cost share allowed.';
+  $('#h-cost').textContent = max ? `Up to ₹${max} for ${cityKm(C.from, C.to).toFixed(0)} km` : 'Choose places first';
+  f.cost.max = max; sumUp(f);
+}
+// A number with a button on each side. It can still be typed.
+const stepper = (name, label, hint, by, attrs) => `<div class="line" id="f-${name}"><label for="${name}">${label}<span class="soft" id="h-${name}">${hint}</span></label><div class="stepper"><button type="button" data-act="bump" data-for="${name}" data-by="-${by}" aria-label="${label}: less">−</button><input id="${name}" name="${name}" type="number" inputmode="numeric" step="1" ${attrs}><button type="button" data-act="bump" data-for="${name}" data-by="${by}" aria-label="${label}: more">+</button></div></div>`;
+function offerForm(form, intro, where, extra) {
+  const days = week().map((d, i) => radio('days', dayKey(d), i ? i === 1 ? 'Tomorrow' : fmtDay(d, { weekday: 'short' }) + ' ' + fmtDay(d, { day: 'numeric' }) : 'Today', false, 'checkbox')).join('');
+  return `<div class="slim">${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">${intro} Leaving in the next 30 minutes? Use Ride now.</p>
+  <form class="offer" data-form="${form}" novalidate>
+    <h2 class="group">Where</h2>${where}
+    <h2 class="group">When</h2><fieldset><legend class="sr">Days, one or more</legend><div class="choice pick">${days}</div></fieldset>
+    <div class="line"><label for="time">You leave at</label><input id="time" name="time" type="time" value="08:30"></div>
+    <h2 class="group">Seats and price</h2><fieldset><legend class="sr">Vehicle</legend><div class="choice slide">${radio('vehicle', 'car', `${icon('car')} Car`, true)}${radio('vehicle', 'bike', `${icon('bike')} Bike`)}</div></fieldset>
+    ${stepper('seats', 'Seats to offer', 'Leave yourself out', 1, 'min="1" max="6" value="3"')}
+    ${stepper('cost', 'Price per seat', '', 5, `min="0" value="${form === 'post' ? 50 : ''}"`)}
+    ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
+    <label class="check" id="f-helmet"><input type="checkbox" name="helmet"> <span>I carry a spare helmet</span></label>
+    <h2 class="group">Good to know (optional)</h2>${extra}
+    ${field('note', 'Note for riders', 'text', `maxlength="120" placeholder="${form === 'post' ? 'Where to meet' : 'Which route you take'}"`, 'All members can read this, so leave out your phone number.')}
+    <div class="save"><p id="sum" class="soft" aria-live="polite"></p>${error}<button class="btn wide">Offer this ride</button></div></form></div>`;
+}
+// The line above the button: exactly what will be posted.
+function sumUp(f) {
+  const days = [...f.querySelectorAll('[name=days]:checked')].map(x => x.nextElementSibling.textContent), bike = f.vehicle.value === 'bike', seats = bike ? 1 : +f.seats.value, time = f.time.value;
+  $('#sum').textContent = [days.length > 2 ? `${days.length} days` : days.join(' and ') || 'Pick a day', time ? fmtTime(new Date(`2026-01-01T${time}:00+05:30`)) : 'Pick a time', `${seats} ${seats === 1 ? 'seat' : 'seats'}`, f.cost.value === '' ? 'no price yet' : `₹${f.cost.value} each`].join(', ');
+  for (const b of f.querySelectorAll('[data-act=bump]')) { const i = f.elements[b.dataset.for]; b.disabled = +b.dataset.by < 0 ? +i.value <= +i.min : +i.value >= +i.max; }
 }
 // Opens Google Maps for real directions and traffic. No key needed; nothing is sent until someone taps it.
 const mapsLink = (points, label) => { const p = points.map(x => x.join(',')); return `<a class="btn plain" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&amp;travelmode=driving&amp;destination=${p.at(-1)}${p.length > 1 ? `&amp;waypoints=${p.slice(0, -1).join('%7C')}` : ''}">${icon('road')}${label}</a>`; };
@@ -571,26 +586,42 @@ function safeLinks(q, r) {
   if (!chatOn(r)) return '';
   return `<div class="links"><button type="button" class="linkish" data-act="shareTrip" data-id="${q.id}">${icon('share')}Share trip with family</button>${Date.now() > +start(r) - HOUR / 2 ? `<a class="linkish" href="tel:112">${icon('shield')}Call 112</a>` : ''}</div>`;
 }
-// The top of every card on My rides: time and state, who, and the two places.
-const tripHead = (id, time, tag, ic, who, a, b, cost) => `<div class="sign-row"><h3 class="time">${id ? `<a href="#/ride/${id}">${time}</a>` : time}</h3>${tag}</div><p class="soft">${icon(ic)} ${who}</p>
-  <ol class="ends"><li>${a}</li><li>${b}</li></ol>${cost ? `<p class="price">${cost}</p>` : ''}`;
+// The top of every card on My rides: time and state, who, and the two places. Under it: the price, one main button and a menu for the rest.
+const tripHead = (id, time, tag, ic, who, a, b) => `<div class="sign-row"><h3 class="time"><a href="#/ride/${id}">${time}</a></h3>${tag}</div><p class="soft">${icon(ic)} ${who}</p><ol class="ends"><li>${a}</li><li>${b}</li></ol>`;
+const more = (label, items) => items.trim() ? `<details class="more"><summary aria-label="${label}">${icon('dots')}</summary><div>${items}</div></details>` : '';
+const foot = (price, buttons, menu) => price || buttons || menu ? `<div class="foot"><span class="price">${price}</span>${buttons}${menu}</div>` : '';
+const chatIcon = k => { const n = unread(k); return `<a class="btn plain round" href="#/${k}">${icon('chat')}<span class="sr">Open chat</span>${n ? `<b>${n}<span class="sr"> new</span></b>` : ''}</a>`; };
+const redItem = (act, id, label) => `<button type="button" class="linkish give" data-act="${act}" data-id="${id}">${label}</button>`;
+// Live trip comes first when it is open, then the chat. The lost item chat is the main button once those have closed.
+function tripButtons(r, chat, lost) {
+  if (r && tripOn(r) && chat) return liveLink(r) + chatIcon('chat/' + r.id);
+  return chat ? chatLink('chat/' + r.id, 'Open chat') : lost;
+}
 function askedPanel(q) {
-  const r = rideBy(q.rideId), s = statusOf(q), name = esc(q.driverName), soon = !gone(q);
-  let body = '';
-  if (s === 'pending') body = soon ? `<p>${name} hasn't answered yet.</p><div class="actions"><button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Cancel request</button></div>` : `<p>${name} didn't answer in time.</p>`;
-  if (s === 'invited') body = soon ? `<p>${name} is on the way and offers you a seat. ${r ? `${kind(r)}, ${esc(r.model)}.` : ''} ${rating(q.driver)}</p><div class="actions"><button type="button" class="btn" data-act="take" data-id="${q.id}">Take the seat</button><button type="button" class="btn plain" data-act="cancel" data-id="${q.id}">No thanks</button></div>${safety(q.driver, q.driverName, q.rideId)}` : '<p>This offer has run out.</p>';
-  if (s === 'accepted') body = `<div class="actions">${r ? liveLink(r) : ''}${chatOn(r) ? chatLink('chat/' + q.rideId, 'Open chat', r && tripOn(r) ? 'plain' : '') : ''}${lostLink(q)}</div>${contactBox(q)}${safeLinks(q, r)}${greenLine(q)}${rateBox(q)}${soon && !['riding', 'done'].includes(q.step) ? `<button type="button" class="linkish give" data-act="cancel" data-id="${q.id}">Give up my seat</button>` : ''}`;
-  const tag = s === 'accepted' ? stepTag(q) : statusTag(s); if (!r) return `<div class="panel trip"><div class="sign-row"><h3>Ride with ${name}</h3>${tag}</div>${body}</div>`;
+  const r = rideBy(q.rideId), s = statusOf(q), name = esc(q.driverName), soon = !gone(q), tag = s === 'accepted' ? stepTag(q) : statusTag(s), what = `More about the ride with ${name}`;
+  let body = '', buttons = '', items = '';
+  if (s === 'pending') { body = `<p class="soft">${name} ${soon ? 'hasn\'t answered yet.' : 'didn\'t answer in time.'}</p>`; if (soon) items = redItem('cancel', q.id, 'Cancel request'); }
+  if (s === 'invited') {
+    body = soon ? `<p>${name} is on the way and offers you a seat. ${r ? `${kind(r)}, ${esc(r.model)}.` : ''} ${rating(q.driver)}</p><div class="actions"><button type="button" class="btn" data-act="take" data-id="${q.id}">Take the seat</button><button type="button" class="btn plain" data-act="cancel" data-id="${q.id}">No thanks</button></div>` : '<p class="soft">This offer has run out.</p>';
+    if (soon) items = safety(q.driver, q.driverName, q.rideId);
+  }
+  if (s === 'accepted') {
+    const chat = chatOn(r), lost = lostLink(q);
+    body = greenLine(q) + rateBox(q); buttons = tripButtons(r, chat, lost);
+    items = contactBox(q) + safeLinks(q, r) + (chat ? lost : '') + (soon && !['riding', 'done'].includes(q.step) ? redItem('cancel', q.id, 'Give up my seat') : '');
+  }
+  if (!r) return `<div class="panel trip"><div class="sign-row"><h3>Ride with ${name}</h3>${tag}</div>${body}${foot('', buttons, more(what, items))}</div>`;
   const [a, b] = legOf(q, r);
-  return `<div class="panel trip">${tripHead(q.rideId, fmtTime(at(r, a)), tag, r.vehicle, `${name} is driving`, spot(r, a), spot(r, b), `₹${fare(r, q.stop, q.drop)} cost share`)}
-    ${q.come && live(q) ? `<p class="soft">${icon('pin')} ${s === 'accepted' ? `${name} is coming to your pin.` : `You asked ${name} to come to your pin.`}</p>` : ''}${body}</div>`;
+  return `<div class="panel trip">${tripHead(q.rideId, fmtTime(at(r, a)), tag, r.vehicle, `${name} is driving`, spot(r, a), spot(r, b))}
+    ${q.come && live(q) ? `<p class="soft">${icon('pin')} ${s === 'accepted' ? `${name} is coming to your pin.` : `You asked ${name} to come to your pin.`}</p>` : ''}${foot(`₹${fare(r, q.stop, q.drop)} share`, buttons, more(what, items))}${body}</div>`;
 }
 function riderPanel(q, r) {
-  const full = r.taken >= r.seats;
+  const full = r.taken >= r.seats, name = esc(q.riderName);
   const body = q.status === 'pending' ? `<div class="actions">${full ? '<p>No seats left.</p>' : `<button type="button" class="btn" data-act="accept" data-id="${q.id}">Accept</button>`}<button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Decline</button></div>`
-    : q.status === 'invited' ? `<div class="actions"><p>${esc(q.riderName)} hasn't answered yet.</p><button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Take back the offer</button></div>`
-    : contactBox(q) + `<div class="actions">${lostLink(q)}${gone(r) || ['riding', 'done'].includes(q.step) ? '' : `<button type="button" class="btn danger" data-act="decline" data-id="${q.id}">Remove from ride</button>`}</div>${greenLine(q)}${rateBox(q)}`;
-  return `<div class="panel"><div class="sign-row">${person(q.rider, q.riderName)}${stepTag(q)}</div><p>${fmtTime(at(r, q.stop))} at ${spot(r, q.stop)}${q.drop != null ? ` to ${spot(r, q.drop)}, ₹${fare(r, q.stop, q.drop)}` : ''}</p>${askedCome(q, r)}${body}</div>${safety(q.rider, q.riderName, q.rideId)}`;
+    : q.status === 'invited' ? `<div class="actions"><p>${name} hasn't answered yet.</p><button type="button" class="btn plain" data-act="decline" data-id="${q.id}">Take back the offer</button></div>`
+    : greenLine(q) + rateBox(q);
+  const items = (q.status === 'accepted' ? contactBox(q) + lostLink(q) + (gone(r) || ['riding', 'done'].includes(q.step) ? '' : redItem('decline', q.id, 'Remove from ride')) : '') + safety(q.rider, q.riderName, q.rideId);
+  return `<div class="panel"><div class="sign-row">${person(q.rider, q.riderName)}<span class="state">${stepTag(q)}${more(`More about ${name}`, items)}</span></div><p>${fmtTime(at(r, q.stop))} at ${spot(r, q.stop)}${q.drop != null ? ` to ${spot(r, q.drop)}, ₹${fare(r, q.stop, q.drop)}` : ''}</p>${askedCome(q, r)}${body}</div>`;
 }
 
 /* ---------- chats ---------- */
@@ -972,10 +1003,11 @@ function tabOfRide(r) {
 }
 function offeredPanel(r) {
   const off = r.status !== 'open', reqs = off ? [] : incoming.filter(q => q.rideId === r.id && (q.status === 'accepted' || (['pending', 'invited'].includes(q.status) && !gone(r)))), [a, b] = ends(r);
-  return `<section class="mine trip">${tripHead(r.id, fmtTime(start(r)), off ? statusTag('ridecancelled') : '<span class="tag">You drive</span>', r.vehicle, `${kind(r)}, ${r.taken} of ${r.seats} seats taken`, a, b, isNow(r) && !isCity(r) ? '' : `₹${r.cost} per seat`)}
-    ${off ? '' : `${r.taken > 0 && chatOn(r) ? `<div class="actions">${liveLink(r)}${chatLink('chat/' + r.id, 'Open ride chat', tripOn(r) ? 'plain' : '')}</div>` : ''}
-    ${reqs.map(q => riderPanel(q, r)).join('') || `<p>${gone(r) ? 'Nobody joined.' : 'No requests yet.'}</p>`}
-    ${gone(r) ? '' : `<div class="actions">${isNow(r) ? '' : `<a class="btn plain" href="#/edit/${r.id}">Edit</a>`}<button type="button" class="btn danger" data-act="cancelRide" data-id="${r.id}">Cancel ride</button></div>`}`}${canRepeat(r) ? `<p><button type="button" class="linkish" data-act="repeat" data-id="${r.id}">${icon('repeat')}Offer again on ${fmtDay(nextWeek(r))}</button></p>` : ''}</section>`;
+  const edit = !off && !gone(r) && !isNow(r), chat = !off && r.taken > 0 && chatOn(r), editLink = cls => `<a class="${cls}" href="#/edit/${r.id}">Edit</a>`;
+  const items = (edit && chat ? editLink('linkish') : '') + (canRepeat(r) ? `<button type="button" class="linkish" data-act="repeat" data-id="${r.id}">${icon('repeat')}Offer again on ${fmtDay(nextWeek(r))}</button>` : '') + (off || gone(r) ? '' : redItem('cancelRide', r.id, 'Cancel ride'));
+  return `<section class="mine trip">${tripHead(r.id, fmtTime(start(r)), off ? statusTag('ridecancelled') : '<span class="tag">You drive</span>', r.vehicle, `${kind(r)}, ${r.taken} of ${r.seats} seats taken`, a, b)}
+    ${foot(isNow(r) && !isCity(r) ? '' : `₹${r.cost} per seat`, chat ? tripButtons(r, chat, '') : edit ? editLink('btn plain') : '', more('More about this ride', items))}
+    ${off ? '' : reqs.map(q => riderPanel(q, r)).join('') || `<p class="soft">${gone(r) ? 'Nobody joined.' : 'No requests yet.'}</p>`}</section>`;
 }
 function tripsPage(tab) {
   if (!['done', 'off'].includes(tab)) tab = 'soon';
@@ -1077,19 +1109,9 @@ function tidyPins() {
 
 function postPage() {
   if (area === 'city') return cityPost();
-  return `<div class="slim">${homeTabs('post')}<h1 class="sr">Offer a ride</h1><p class="soft">Share a seat on a trip you are already making. Leaving in the next 30 minutes? Use Ride now.</p>
-  <form class="panel" data-form="post" novalidate>
-    <fieldset><legend>Going to</legend><div class="choice">${radio('dir', 'out', 'Adibatla', true)}${radio('dir', 'back', 'LB Nagar')}</div></fieldset>
-    <fieldset><legend>Vehicle</legend><div class="choice">${radio('vehicle', 'car', 'Car', true)}${radio('vehicle', 'bike', 'Bike')}</div></fieldset>
-    ${field('model', 'Colour and model', 'text', 'maxlength="40" placeholder="Grey Swift"')}
-    <div class="two"><div class="field"><label for="p-home" id="l-home">You start at</label><select id="p-home" name="home">${stopOptions(profile.stop)}</select></div>${field('time', 'You leave at', 'time', 'value="08:30"')}</div>
-    <fieldset><legend>Days</legend><div class="choice week">${week().map(d => radio('days', dayKey(d), `${fmtDay(d, { weekday: 'short' })}<small>${fmtDay(d, { day: 'numeric' })}</small>`, false, 'checkbox')).join('')}</div></fieldset>
-    <div class="two"><div class="field" id="f-seats"><label for="seats">Free seats</label><select id="seats" name="seats"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></div>${field('cost', 'Cost per seat (₹)', 'number', 'inputmode="numeric" min="0" step="1" value="50"')}</div>
-    <p class="soft" id="h-cost"></p>
-    <label class="check" id="f-helmet"><input type="checkbox" name="helmet"> <span>I carry a spare helmet</span></label>
-    ${field('further', '<span id="l-further">Going further to</span> (optional)', 'text', `maxlength="60" placeholder="Dilsukhnagar, Koti" value="${esc('')}"`, 'The cost covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.')}
-    ${field('note', 'Note (optional)', 'text', 'maxlength="120" placeholder="Where to meet"', 'All members can read this, so leave out your phone number.')}
-    ${error}<button class="btn wide">Offer this ride</button></form></div>`;
+  return offerForm('post', 'Share a seat on a trip you are already making.', `<fieldset><legend class="sr">Going to</legend><div class="choice slide">${radio('dir', 'out', 'To Adibatla', true)}${radio('dir', 'back', 'To LB Nagar')}</div></fieldset>
+    <div class="line"><label for="p-home" id="l-home">You start at</label><select id="p-home" name="home">${stopOptions(profile.stop)}</select></div>`,
+    field('further', '<span id="l-further">Going further to</span>', 'text', 'maxlength="60" placeholder="Dilsukhnagar, Koti"', 'The price covers LB Nagar to Adibatla only. Agree any extra petrol share with your rider before the trip.'));
 }
 function editPage(id) {
   const r = myRides.find(x => x.id === id);
@@ -1266,8 +1288,9 @@ function syncPost(f) {
   $('#f-seats').hidden = bike; $('#f-helmet').hidden = !bike;
   $('#l-home').textContent = back ? 'You finish at' : 'You start at';
   $('#l-further').textContent = furtherLabel(f.dir.value);
-  const big = !bike && +f.seats.value > 4;
-  $('#h-cost').textContent = `Up to ₹${maxCost(f.vehicle.value, +f.seats.value)} for a ${big ? 'car with 5 or 6 free seats' : f.vehicle.value}, so it stays cost sharing.`;
+  const max = maxCost(f.vehicle.value, +f.seats.value);
+  $('#h-cost').textContent = `Up to ₹${max}${!bike && +f.seats.value > 4 ? ' with 5 or 6 seats' : ''}`;
+  f.cost.max = max; sumUp(f);
 }
 let timer;
 function toast(msg, time = 4000) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), time); }
@@ -1372,6 +1395,11 @@ const acts = {
     for (const k of ['from', 'to']) $(`#c-${k}`).value = inBox(k);
     cityChanged();
   },
+};
+// Stops at the limits, then tells the form like typing would.
+acts.bump = d => {
+  const i = document.getElementById(d.for), by = +d.by, n = +i.value, to = by > 0 ? Math.floor(n / by) * by + by : Math.ceil(n / -by) * -by + by;
+  i.value = Math.min(+i.max, Math.max(+i.min, to)); i.dispatchEvent(new Event('change', { bubbles: true }));
 };
 acts.side = d => { side = d.val; drawPick(); toast(`Tap the map to set your ${$('#p-' + side).textContent.toLowerCase()}`); };
 const wantPin = () => 'pin:' + user.uid;
@@ -1491,6 +1519,10 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   if (acts[b.dataset.act]) acts[b.dataset.act](b.dataset, b); else run(b, () => slow[b.dataset.act](b.dataset));
 });
+const closeMenus = keep => document.querySelectorAll('.more[open]').forEach(m => { if (m !== keep) m.open = false; });
+document.addEventListener('click', e => { const m = e.target.closest('.more'); closeMenus(e.target.closest('.more [data-act]') ? null : m); });
+document.addEventListener('keydown', e => { const m = e.key === 'Escape' && $('.more[open]'); if (m) { m.open = false; $('summary', m).focus(); } });
+document.addEventListener('toggle', e => { if (!e.target.matches?.('.more')) return; if (e.target.open) $('div', e.target).scrollIntoView({ block: 'nearest' }); else refresh(); }, true);
 document.addEventListener('change', e => {
   if (e.target.matches('.come')) { P.come = e.target.checked; if (drawn === 'find') $('#cityfound').innerHTML = cityResults(); if (drawn === 'now') drawLive(); }
   if (e.target.id === 'fstop') { F.stop = +e.target.value; render(); }
@@ -1509,6 +1541,7 @@ document.addEventListener('change', e => {
   syncPost(f);
 });
 
+for (const type of ['input', 'change']) document.addEventListener(type, e => { const f = e.target.closest?.('.offer'); if (f && !e.target.matches('.picker input')) sumUp(f); });
 // A message about a mistake goes away as soon as something in that form changes.
 for (const type of ['input', 'change']) document.addEventListener(type, e => { const box = e.target.closest?.('form')?.querySelector('.error'); if (box) box.textContent = ''; });
 const need = (ok, msg, el) => { if (!ok) { el?.focus(); throw new Say(msg); } };

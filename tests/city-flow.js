@@ -4,7 +4,7 @@
 import { PLACES } from '/app/city.js?v=1';
 export default async function flow() {
   if (location.hostname !== '127.0.0.1') throw Error('Local test copy only');
-  const log = [], $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], text = () => $('#app').innerText;
+  const log = [], $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], text = () => $('#app').innerText + $$('#app .more:not([open]) > div').map(x => '\n' + x.textContent).join('');
   const ck = (name, ok) => log.push((ok ? 'ok   ' : 'FAIL ') + name);
   const wait = async (what, fn) => { for (let i = 0; i < 80; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 60)); } throw Error(`waited for ${what}; page says: ${text().slice(0, 600)} | ${$('#toast').innerText}`); };
   const click = async s => { await wait(s, () => $(s) && !$(s).disabled); $(s).click(); };
