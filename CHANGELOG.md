@@ -2,6 +2,12 @@
 
 Newest first. Dates are when the change went to `main`, which publishes the site.
 
+## Not on the site yet
+
+### Fixed
+- Offer a ride: the map draws the road from your own start to your own end when riders will see them. It used to draw a straight line between the listed places closest to them. If you untick "Show riders", the road starts from the listed place, because that is what riders see.
+- Both pins stay in view on that map, below the buttons.
+
 ## 29 December 2026, later that evening
 
 ### Changed

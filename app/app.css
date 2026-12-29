@@ -387,3 +387,4 @@ section.mine.first { margin: 0 0 22px; } #live > .panel { margin: 0 0 22px; } #l
 .folded .results { display: flex; flex-direction: column; margin-top: 10px; padding-top: 0; border: 0; } .folded #live > h2 { font-size: 16px; margin: 0; } .folded .search > .panel { margin-top: 14px; }
 #now.folded:has(.match) .search > .panel, #now.folded:has(.match) section.mine.first { order: 8; } #now.folded:has(.match) section.mine.first { margin: 16px 0 0; }
 .match .eta { grid-column: 1 / -1; margin-top: -6px; font-size: 15px; } #live .match .ride { padding-bottom: 4px; }
+.pinmark.beside i { visibility: hidden; } .pinmark.beside.right span { transform: translate(calc(50% + 12px), 29px); } .pinmark.beside.left span { transform: translate(calc(-50% - 12px), 29px); }

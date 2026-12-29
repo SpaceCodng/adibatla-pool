@@ -64,7 +64,12 @@ export default async function flow() {
     const patch = (path, x) => real(`${DB}${path}?${Object.keys(x).map(k => 'updateMask.fieldPaths=' + k).join('&')}`, { ...boss, method: 'PATCH', body: JSON.stringify({ fields: Object.fromEntries(Object.entries(x).map(([k, y]) => [k, v(y)])) }) });
     await patch('rides/' + id, { startsAt: soon, taken: 1 }); await patch('requests/' + q.name.split('/').pop(), { status: 'accepted', startsAt: soon }); await nav('#/trips'); await wait('the seat', () => $('.liveline')); ck('nothing is shown until the driver shares', !$('.liveline').innerText);
     await patch(`rides/${id}/live/driver`, { lat: home[0] + .02, lng: home[1], at: new Date() }); await wait('the live line', () => $('.liveline').innerText); ck('then My rides says when the driver reaches the pickup', /Live At your pickup (in about \d+ min|now)/.test($('.liveline').innerText));
-    await nav('#/post'); ck('the offer page has its own map again', !pins() && !$('#pick').classList.contains('tall')); await nav('#/find'); await click('#c-area-road'); ck('the Adibatla page is unchanged', !$('.folded') && !!$('.pills').offsetHeight); await click('#c-area-city'); await signOut();
+    // The offer form draws the road from the driver's own start when riders will see it, and from the listed place when they won't.
+    routesWork = true; const sent = c => decodeURIComponent(asked.at(-1)).includes(`driving/${c.join()};`), about = [+home[1].toFixed(3), +home[0].toFixed(3)], listed = [LB[2], LB[1]];
+    await nav('#/post'); ck('the offer page has its own map again', !pins() && !!$('#pickmap .pinmark.from')); await wait('the road from the own start', () => sent(about) && line() === 1); ck('the offer map starts at the own place, to about 100 metres', !asked.at(-1).includes(String(home[1])));
+    const bar = $('#pickbar').getBoundingClientRect(), edge = $('main').getBoundingClientRect().top; ck('both pins are below the buttons and above the page', $$('#pickmap .pinmark').length === 2 && $$('#pickmap .pinmark span').every(x => x.getBoundingClientRect().top >= bar.bottom - 2) && $$('#pickmap .pinmark i').every(x => x.getBoundingClientRect().bottom <= edge + 2));
+    const hide = $('.showname[value=from]'); hide.click(); await wait('the road from the listed place', () => sent(listed) && line() === 3); ck('unticking moves the road to the listed place, with dots to the pin', true); hide.click(); await wait('back', () => line() === 1);
+    await nav('#/find'); await click('#c-area-road'); ck('the Adibatla page is unchanged', !$('.folded') && !!$('.pills').offsetHeight); await click('#c-area-city'); await signOut();
 
     // 5. The same on Now, for two drivers who just left.
     await patch('rides/' + id, { status: 'cancelled' }); routesWork = true; const live = { cost: 85 }; await put('live1', who.Dana, 'Dana', 'LB Nagar Metro', 'HITEC City Metro', 0, { ...live, startsAt: new Date(Date.now() + 3e5) }); await put('live2', who.Dana, 'Dana', 'Chaitanyapuri Metro', 'HITEC City Metro', 0, { ...live, vehicle: 'bike', seats: 1, startsAt: new Date(Date.now() + 9e5) });
@@ -76,7 +81,7 @@ export default async function flow() {
     await click('.tripline'); ck('Change opens the search', !$('.folded') && !!$('.fromto').offsetHeight && !$('#pickbar').hidden && !pins()); await click('#tripline button'); await wait('folded', () => $('.folded') && pins());
     await click('[data-act=want]'); await wait('posted', () => $('[data-act=unwant]')); await wait('still on the map', () => pins().includes('Pickup')); ck('the map stays while drivers can see you', !!$('.folded') && !$('.tripline') && !!$('.pills').offsetHeight && $$('#live .match').length === 2);
     await click('#live [data-act=askNow]'); await wait('asked', () => $('#live .match .tag')?.innerText === 'Waiting'); ck('a seat can be asked for from the card on Now', !!$('#live .match [data-act=cancel]'));
-    await mode('drive'); ck('Offer, Now is not folded', !$('.folded') && !$('#pick').classList.contains('tall') && !!$('[data-form=leave]')); await signOut();
+    await mode('drive'); ck('Offer, Now is not folded', !$('.folded') && !!$('#pickmap .pinmark.from') && !!$('[data-form=leave]')); await signOut();
   } catch (e) { log.push('STOPPED ' + e.message); }
   window.fetch = real;
   return log.join('\n');
