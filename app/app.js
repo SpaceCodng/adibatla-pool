@@ -249,7 +249,8 @@ async function dropPin(k, at) {
 // Shows the result of a new choice without redrawing what is being typed.
 function cityChanged(quiet) {
   drawPins(); look.open = false; look.id = null;
-  if (drawn === 'find') { F.date = null; const box = $('#cityfound'); if (box) keepPlace(() => box.innerHTML = cityResults()); fold(); }
+  if (drawn === 'find') { F.date = null; const box = $('#cityfound'); if (box) keepPlace(() => box.innerHTML = cityResults()); }
+  fold();
   drawPick(quiet);
   if (drawn === 'now') { drawLive(); if ($('#n-cost')) $('#n-cost').textContent = nowCost(); }
   const f = $('[data-form=postCity]'); if (f) syncCity(f, true);
@@ -283,7 +284,10 @@ const look = { open: false, id: null, zoom: '' };
 const bothSet = () => C.from != null && C.to != null && C.from !== C.to;
 const folded = () => bothSet() && !look.open;
 const foldLine = () => look.open ? `<button type="button" class="linkish" data-act="unfold">Back to the map</button>` : `<button type="button" class="tripline" data-act="unfold"><span><span>${esc(inBox('from'))}</span><span>${esc(inBox('to'))}</span></span><b>Change</b></button>`;
-function fold() { const box = $('#cityfind'); if (!box) return; box.classList.toggle('folded', folded()); $('#tripline').innerHTML = bothSet() ? foldLine() : ''; }
+// On Now it folds for a rider who has no seat yet. While drivers can see them, the places stay as posted, so there is no line to change them.
+const nowSwipes = () => area === 'city' && N.mode === 'ride' && !onTrip();
+const tripLine = () => bothSet() && !(drawn === 'now' && myWant()) ? foldLine() : '';
+function fold() { const box = $('#cityfind') || nowSwipes() && $('#now'); if (!box) return; box.classList.toggle('folded', folded()); $('#tripline').innerHTML = tripLine(); }
 function cityFind() {
   return `<div class="find${folded() ? ' folded' : ''}" id="cityfind">${homeTabs('find')}${alertBar()}<div id="tripline">${bothSet() ? foldLine() : ''}</div><div class="search"><h1 class="sr">Find a ride</h1>${cityPickers('Pick me up at', 'Drop me at', true)}</div>
   <div id="cityfound">${cityResults()}</div></div>`;
@@ -583,23 +587,23 @@ function rideCard(r, a, b, cta, about = '', more = '') {
 const metres = km => km * 1.3 < .1 ? 'right there' : km * 1.3 < 1 ? `${Math.round(km * 130) * 10} m` : `${(km * 1.3).toFixed(1)} km`;
 const myEnd = k => P[k] ? P[k].at : PLACES[C[k]].slice(1, 3);
 const comes = k => k === 'from' && P.from && P.come;
-function matchCard(r, a, b) {
+function matchCard(r, a, b, cta = seatButton(r, a, b), about = '') {
   const left = seatsLeft(r, a, b), hop = (k, i) => {
     const km = gap(myEnd(k), spotAt(r, i)), what = k === 'from' ? 'pickup' : 'drop';
     const text = comes(k) ? 'They come to you' : km * 1.3 < .1 ? 'No walk' : `${metres(km)} walk`;
     return `<li><b>${fmtTime(at(r, i))}</b><span>${spot(r, i)}</span><button type="button" class="walkto${km * 1.3 > 1.5 && !comes(k) ? ' long' : ''}" data-act="seeWalk" data-id="${r.id}" data-k="${k}" aria-label="${text}, show the ${what} on the map">${text}</button></li>`;
   };
   return `<li class="card match" data-ride="${r.id}" data-a="${a}" data-b="${b}"><a class="ride" href="#/ride/${r.id}"><span class="who">${avatar(r.driverName)}<span><strong>${esc(r.driverName)}</strong> ${rating(r.driver)}<br><span class="soft">${icon(r.vehicle)}${kind(r)}, ${esc(r.model)}</span></span></span>
-    <span class="right"><span class="cost">₹${fare(r, a, b)}</span><span class="soft">${left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : 'Full'}</span></span></a><ol class="hops">${hop('from', a)}${hop('to', b)}</ol><div class="cta">${seatButton(r, a, b)}</div></li>`;
+    <span class="right"><span class="cost">₹${fare(r, a, b)}</span><span class="soft">${left > 0 ? `${left} ${left === 1 ? 'seat' : 'seats'} left` : 'Full'}</span></span>${about && `<span class="eta">${about}</span>`}</a><ol class="hops">${hop('from', a)}${hop('to', b)}</ol><div class="cta">${cta}</div></li>`;
 }
 // The card in view: the one swiped to on a phone, the one pointed at where cards are stacked.
 function cardInView() {
-  const box = $('#cityfound .swipe'), cards = box ? [...box.children] : [];
+  const box = $('.swipe'), cards = box ? [...box.children] : [];
   if (cards.length > 1 && getComputedStyle(box).display === 'flex') return cards[Math.min(cards.length - 1, Math.round(box.scrollLeft / (cards[1].offsetLeft - cards[0].offsetLeft)))];
   return cards.find(c => c.dataset.ride === look.id) || cards[0];
 }
 function lookAt(id) { if (look.id === id) return; look.id = id; look.zoom = ''; drawPick(); }
-addEventListener('scroll', e => { if (e.target.matches?.('#cityfound .swipe')) { const c = cardInView(); if (c?.dataset.ride) lookAt(c.dataset.ride); } }, { capture: true, passive: true });
+addEventListener('scroll', e => { if (e.target.matches?.('.swipe')) { const c = cardInView(); if (c?.dataset.ride) lookAt(c.dataset.ride); } }, { capture: true, passive: true });
 for (const type of ['pointerover', 'focusin']) document.addEventListener(type, e => { const c = e.target.closest?.('.card.match'); if (c && getComputedStyle(c.parentElement).display !== 'flex') lookAt(c.dataset.ride); });
 // The streets a ride takes, from OSRM, a free route service over OpenStreetMap. Only the driver's places as every member
 // sees them and the listed pickup and drop are sent, never a rider's own pin. Asked once the swiping stops.
@@ -986,10 +990,10 @@ async function drawPick(quiet) {
   box.hidden = !on; if (!on) return;
   const drive = drawn === 'post' || (drawn === 'now' && N.mode === 'drive'), names = { from: drive ? 'Start' : 'Pickup', to: drive ? 'End' : 'Drop' };
   const busy = drawn === 'now' && (drive ? myNow() : onTrip() || myWant()); // an active post can't be changed from the map
-  const card = drawn === 'find' && city && folded() ? cardInView() : null, ride = card?.dataset.ride && rideBy(card.dataset.ride);
+  const swipe = city && folded() && (drawn === 'find' || drawn === 'now' && nowSwipes()), card = swipe ? cardInView() : null, ride = card?.dataset.ride && rideBy(card.dataset.ride);
   if (ride) look.id = ride.id;
-  box.classList.toggle('tall', drawn === 'find' && city && folded());
-  $('#pickbar').hidden = !city || !!busy || drawn === 'find' && folded();
+  box.classList.toggle('tall', swipe);
+  $('#pickbar').hidden = !city || !!busy || swipe;
   for (const k of ['from', 'to']) { $('#p-' + k).textContent = names[k]; $('#p-' + k).setAttribute('aria-pressed', side === k); }
   try { await (pick.loading ??= leaflet().then(L => {
     const m = newMap(L, $('#pickmap')).setView([17.41, 78.46], 11); pick.map = m; pick.layer = L.layerGroup().addTo(m);
@@ -1003,18 +1007,18 @@ async function drawPick(quiet) {
   const crowd = new Map();
   if (drawn === 'now') for (const o of drive ? wanted.filter(w => isCity(w) === city && fresh(w) && w.id !== user.uid && !isBlocked(w.id)) : rides.filter(r => isNow(r) && isCity(r) === city && soon(r) && !gone(r) && !isBlocked(r.driver) && r.driver !== user.uid)) crowd.set(o.from, (crowd.get(o.from) || 0) + 1);
   const trip = ride && { a: +card.dataset.a, b: +card.dataset.b }; if (trip) trip.line = streets([ride.from, trip.a, trip.b, ride.to].map(i => spotAt(ride, i)));
-  const key = JSON.stringify([city, drawn, drive, !!busy, spots, [...crowd], !!ride && [ride.id, trip.a, trip.b, !!trip.line, look.zoom, !!P.come], folded()]); if (key === pick.key && !(quiet === true)) return;
+  const key = JSON.stringify([city, drawn, drive, !!busy, spots, [...crowd], !!ride && [ride.id, trip.a, trip.b, !!trip.line, look.zoom, !!P.come], swipe]); if (key === pick.key && !(quiet === true)) return;
   pick.key = key; pick.layer.clearLayers(); $('#picknote').hidden = true; m.invalidateSize({ animate: false }); // it may have been hidden until now
   const add = o => o.addTo(pick.layer), line = (a, dash) => add(L.polyline(a, { color: '#15171a', weight: dash ? 3 : 4, opacity: .8, dashArray: dash ? '2 7' : null, interactive: false }));
   if (!city) { line(ROAD); STOP_AT.forEach((p, i) => add(L.circleMarker(p, { radius: 5, color: '#15171a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(STOPS[i].name))); }
-  for (const [i, n] of crowd) { const p = spotAt({ area: city && 'city' }, i), what = drive ? n === 1 ? 'rider waits' : 'riders wait' : n === 1 ? 'driver starts' : 'drivers start'; add(L.marker(p, { icon: L.divIcon({ className: 'carpin', html: icon(drive ? 'person' : 'car') + (n > 1 ? `<b>${n}</b>` : ''), iconSize: [36, 36] }), alt: `${n} ${what} at ${spot({ area: city && 'city' }, i)}` }).bindTooltip(`${n} ${what} at ${spot({ area: city && 'city' }, i)}`)); }
+  if (!ride) for (const [i, n] of crowd) { const p = spotAt({ area: city && 'city' }, i), what = drive ? n === 1 ? 'rider waits' : 'riders wait' : n === 1 ? 'driver starts' : 'drivers start'; add(L.marker(p, { icon: L.divIcon({ className: 'carpin', html: icon(drive ? 'person' : 'car') + (n > 1 ? `<b>${n}</b>` : ''), iconSize: [36, 36] }), alt: `${n} ${what} at ${spot({ area: city && 'city' }, i)}` }).bindTooltip(`${n} ${what} at ${spot({ area: city && 'city' }, i)}`)); }
   if (ride) { drawMatch(L, m, add, ride, trip); return; }
   const mid = k => spots[k].meet || spots[k].at;
   if (city && spots.from && spots.to) line([mid('from'), mid('to')]);
   for (const k of ['from', 'to']) if (spots[k]) {
     const { at: p, meet } = spots[k];
     if (meet) { line([p, meet], true); add(L.circleMarker(meet, { radius: 7, color: '#15171a', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(PLACES[x[k]][0], { direction: 'bottom' })); }
-    const mark = add(L.marker(p, { draggable: city && !busy && !(drawn === 'find' && folded()), zIndexOffset: 500, alt: names[k], keyboard: false, icon: L.divIcon({ className: `pinmark ${k}`, html: `<span>${names[k]}</span><i></i><b></b>`, iconSize: [90, 54], iconAnchor: [45, 47] }) }));
+    const mark = add(L.marker(p, { draggable: city && !busy && !swipe, zIndexOffset: 500, alt: names[k], keyboard: false, icon: L.divIcon({ className: `pinmark ${k}`, html: `<span>${names[k]}</span><i></i><b></b>`, iconSize: [90, 54], iconAnchor: [45, 47] }) }));
     mark.on('dragend', () => { const t = mark.getLatLng(); side = k; dropPin(k, [t.lat, t.lng]); });
   }
   const all = Object.values(spots).flatMap(s => s.meet ? [s.at, s.meet] : [s.at]), ends = JSON.stringify([city, all]);
@@ -1164,7 +1168,9 @@ const nowKey = () => [area, N.mode, myNow()?.id, myWant()?.id, onTrip()?.id].joi
 
 function nowPage() {
   const drive = N.mode === 'drive', busy = drive ? myNow() : onTrip() || myWant(), f = N.form();
-  return `<div class="find" id="now" data-key="${nowKey()}">${homeTabs('now')}<div class="search"><div><div><h1 class="sr">${drive ? 'Offer a ride now' : 'Find a ride now'}</h1>
+  const want = !drive && myWant(), swipes = nowSwipes();
+  if (want && swipes) { look.open = false; if (isCity(want) && (C.from !== want.from || C.to !== want.to)) { Object.assign(C, { from: want.from, to: want.to }); P.from = P.to = null; } }
+  return `<div class="find${swipes && folded() ? ' folded' : ''}${want ? ' asking' : ''}" id="now" data-key="${nowKey()}">${homeTabs('now')}${swipes ? `<div id="tripline">${bothSet() && !want ? foldLine() : ''}</div>` : ''}<div class="search"><div><div><h1 class="sr">${drive ? 'Offer a ride now' : 'Find a ride now'}</h1>
     ${busy ? '' : area === 'city' ? cityPickers(drive ? 'Starting at' : 'Pick me up at', drive ? 'Going to' : 'Drop me at', !drive) : `<div class="fromto"><div class="stop-pick"><label for="n-from">${drive ? 'Starting at' : 'Pick me up at'}</label><select id="n-from">${allStops(N.from)}</select></div>
     <div class="stop-pick"><label for="n-to">${drive ? 'Going to' : 'Drop me at'}</label><select id="n-to">${allStops(N.to)}</select></div>
     <button type="button" class="swap" data-act="nowSwap" aria-label="Swap the two stops">${icon('swap')}</button></div>`}</div></div>
@@ -1223,9 +1229,9 @@ function liveList() {
     <h2>${unset ? here ? 'Choose where from and where to' : 'Choose two different stops' : `${list.length} ${list.length === 1 ? 'driver' : 'drivers'} going your way`}</h2>
     ${list.length ? board(`now,${from},${to}`, list.map(r => {
       const q = asked.find(x => x.rideId === r.id), [from, to] = way(r);
-      return rideCard(r, from, to, q && q.status !== 'cancelled' ? `${statusTag(statusOf(q))}${q.status === 'pending' ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Cancel request</button>` : ''}`
-        : seatsLeft(r, from, to) > 0 ? `<button type="button" class="btn" data-act="askNow" data-id="${r.id}" data-from="${from}" data-to="${to}">Ask for a seat</button>` : seeRide(r),
-      r.vehicle === 'bike' ? r.helmet ? ', spare helmet' : ', bring a helmet' : '', `<br>At ${pinned ? spot(r, from) : 'your stop'} ${inMin(at(r, from))}${here && !unset ? walks(r, from, to) : ''}`);
+      const cta = q && q.status !== 'cancelled' ? `${statusTag(statusOf(q))}${q.status === 'pending' ? `<button type="button" class="btn danger" data-act="cancel" data-id="${q.id}">Cancel request</button>` : ''}`
+        : seatsLeft(r, from, to) > 0 ? `<button type="button" class="btn" data-act="askNow" data-id="${r.id}" data-from="${from}" data-to="${to}">Ask for a seat</button>` : seeRide(r), helmet = r.vehicle === 'bike' ? r.helmet ? ', spare helmet' : ', bring a helmet' : '';
+      return here && area === 'city' ? matchCard(r, from, to, cta, `<strong>Pickup ${inMin(at(r, from))}</strong>${helmet}`) : rideCard(r, from, to, cta, helmet, `<br>At ${pinned ? spot(r, from) : 'your stop'} ${inMin(at(r, from))}${here && !unset ? walks(r, from, to) : ''}`);
     })) : unset ? '' : `<div class="empty">${icon('road')}<h3>No driver is going your way right now</h3><p>${want ? 'We will show a driver here as soon as one starts.' : 'Tell drivers you need a ride, and anyone starting in the next 30 minutes will see you.'}</p><a href="#/find">See planned rides</a></div>`}${elsewhere(going.length - list.length - offers.filter(q => isCity(rideBy(q.rideId)) === here).length, 'driver is live', 'drivers are live')}`;
 }
 const elsewhere = (n, one, many) => n > 0 ? `<p class="soft after">${n} other ${n === 1 ? one : many} ${area === 'city' ? 'in Hyderabad' : 'on this road'}, but not on this way.</p>` : '';

@@ -8,6 +8,7 @@ export default async function flow() {
   const ck = (name, ok) => log.push((ok ? 'ok   ' : 'FAIL ') + name);
   const wait = async (what, fn) => { for (let i = 0; i < 80; i++) { if (await fn()) return; await pause(60); } throw Error(`waited for ${what}; page says: ${text().slice(0, 500)} | ${$('#toast').innerText}`); };
   const click = async s => { await wait(s, () => $(s) && !$(s).disabled); $(s).click(); };
+  const mode = m => click(`#c-nowMode-${m}`);
   const nav = async h => { location.hash = h; await pause(150); };
   const signOut = async () => { await nav('#/account'); await click('[data-act=signout]'); await wait('sign-in page', () => $('[data-form=signin]')); };
   const signIn = async (n, page) => { $('#email').value = n + '@example.com'; $('#password').value = 'local-test-only'; $('[data-form=signin]').requestSubmit(); await wait('signed in', () => !$('.tabs').hidden); await nav(page); };
@@ -55,11 +56,24 @@ export default async function flow() {
     await click('.match [data-act=askSeat]'); await wait('asked', () => $('.match .tag')?.innerText === 'Waiting'); ck('a seat can be asked for from the card', true);
 
     // 4. The seat is accepted and the driver shares a live location: My rides says how far they are.
-    const id = $('.match .tag').closest('.match').dataset.ride, reqs = (await (await real(DB + 'requests?pageSize=50', boss)).json()).documents, q = reqs.find(d => d.fields.rideId.stringValue === id), soon = new Date(Date.now() + 12e5);
+    const id = $('.match .tag').closest('.match').dataset.ride, soon = new Date(Date.now() + 12e5); let q; // the card changes before the request has reached the database
+    await wait('the saved request', async () => q = (await (await real(DB + 'requests?pageSize=50', boss)).json()).documents.find(d => d.fields.rideId.stringValue === id));
     const patch = (path, x) => real(`${DB}${path}?${Object.keys(x).map(k => 'updateMask.fieldPaths=' + k).join('&')}`, { ...boss, method: 'PATCH', body: JSON.stringify({ fields: Object.fromEntries(Object.entries(x).map(([k, y]) => [k, v(y)])) }) });
     await patch('rides/' + id, { startsAt: soon, taken: 1 }); await patch('requests/' + q.name.split('/').pop(), { status: 'accepted', startsAt: soon }); await nav('#/trips'); await wait('the seat', () => $('.liveline')); ck('nothing is shown until the driver shares', !$('.liveline').innerText);
     await patch(`rides/${id}/live/driver`, { lat: home[0] + .02, lng: home[1], at: new Date() }); await wait('the live line', () => $('.liveline').innerText); ck('then My rides says when the driver reaches the pickup', /Live At your pickup (in about \d+ min|now)/.test($('.liveline').innerText));
     await nav('#/post'); ck('the offer page has its own map again', !pins() && !$('#pick').classList.contains('tall')); await nav('#/find'); await click('#c-area-road'); ck('the Adibatla page is unchanged', !$('.folded') && !!$('.pills').offsetHeight); await click('#c-area-city'); await signOut();
+
+    // 5. The same on Now, for two drivers who just left.
+    await patch('rides/' + id, { status: 'cancelled' }); routesWork = true; const live = { cost: 85 }; await put('live1', who.Dana, 'Dana', 'LB Nagar Metro', 'HITEC City Metro', 0, { ...live, startsAt: new Date(Date.now() + 3e5) }); await put('live2', who.Dana, 'Dana', 'Chaitanyapuri Metro', 'HITEC City Metro', 0, { ...live, vehicle: 'bike', seats: 1, startsAt: new Date(Date.now() + 9e5) });
+    await signIn('omar', '#/find'); await click('#c-goNow'); await wait('the Now page', () => $('#now')); ck('on Now the search is open until both places are chosen', !$('.folded') && !!$('.pills').offsetHeight);
+    place('from', 'dilsukh'); place('to', 'khairatabad'); await wait('two drivers', () => $$('#live .match').length === 2); await wait('the first on the map', () => pins().includes('Pickup'));
+    ck('then the search folds and the map shows the first driver', !!$('.folded') && !$('.fromto').offsetHeight && $('#pickbar').hidden && !$('#pickmap .carpin') && $('#pick').classList.contains('tall')); ck('the card says when they reach the pickup', /Pickup in about \d+ min/.test($('.match').innerText));
+    ck('the rides come before the button to ask everyone', $('.match').getBoundingClientRect().top < $('[data-act=want]').getBoundingClientRect().top);
+    const roads = () => $$('#pickmap path').map(p => p.getAttribute('d')).join(), one = roads(), list = $('#live .swipe'); list.scrollTo({ left: list.children[1].offsetLeft - list.children[0].offsetLeft, behavior: 'instant' }); await wait('the second driver', () => roads() !== one); ck('swiping moves the map to the next driver', $$('.match')[1].innerText.includes('bring a helmet'));
+    await click('.tripline'); ck('Change opens the search', !$('.folded') && !!$('.fromto').offsetHeight && !$('#pickbar').hidden && !pins()); await click('#tripline button'); await wait('folded', () => $('.folded') && pins());
+    await click('[data-act=want]'); await wait('posted', () => $('[data-act=unwant]')); await wait('still on the map', () => pins().includes('Pickup')); ck('the map stays while drivers can see you', !!$('.folded') && !$('.tripline') && !!$('.pills').offsetHeight && $$('#live .match').length === 2);
+    await click('#live [data-act=askNow]'); await wait('asked', () => $('#live .match .tag')?.innerText === 'Waiting'); ck('a seat can be asked for from the card on Now', !!$('#live .match [data-act=cancel]'));
+    await mode('drive'); ck('Offer, Now is not folded', !$('.folded') && !$('#pick').classList.contains('tall') && !!$('[data-form=leave]')); await signOut();
   } catch (e) { log.push('STOPPED ' + e.message); }
   window.fetch = real;
   return log.join('\n');

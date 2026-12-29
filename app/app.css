@@ -382,3 +382,8 @@ section.mine.first { margin: 0 0 22px; } #live > .panel { margin: 0 0 22px; } #l
 .pills a { flex: 1; justify-content: center; } .days .golive, .folded .days .golive { position: relative; border: 1px solid var(--line); font-size: 15px; font-weight: 700; color: var(--ink); } .days .golive[aria-pressed="true"] { color: #fff; }
 .golive .n { position: absolute; top: -6px; right: -4px; } :is(.golive, .pick) .n { min-width: 19px; padding: 0 5px; border-radius: 99px; background: var(--yellow); color: var(--ink); font: 700 12px/19px var(--body); text-align: center; } .pick .n { margin-left: 6px; }
 .nowdays { margin: 18px 0 0; }
+/* The same on Now. The button to ask all drivers, or the note that they can see you, comes after the rides when there are any. */
+#now.folded .search > div:not([class]), #now.folded .search > div:not([class]) > div:not([class]) { display: contents; } #now.asking .pills { display: flex; }
+.folded .results { display: flex; flex-direction: column; margin-top: 10px; padding-top: 0; border: 0; } .folded #live > h2 { font-size: 16px; margin: 0; } .folded .search > .panel { margin-top: 14px; }
+#now.folded:has(.match) .search > .panel, #now.folded:has(.match) section.mine.first { order: 8; } #now.folded:has(.match) section.mine.first { margin: 16px 0 0; }
+.match .eta { grid-column: 1 / -1; margin-top: -6px; font-size: 15px; } #live .match .ride { padding-bottom: 4px; }
