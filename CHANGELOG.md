@@ -2,7 +2,7 @@
 
 Newest first. Dates are when the change went to `main`, which publishes the site.
 
-## Not on the site yet
+## 29 December 2026, 7:30 pm
 
 ### Changed
 - Find a ride no longer shows a second Offer a ride button when there are no rides. It says if other days have rides, and offers only I need a ride now.
