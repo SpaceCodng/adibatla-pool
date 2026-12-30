@@ -2,6 +2,22 @@
 
 Newest first. Dates are when the change went to `main`, which publishes the site.
 
+## 30 December 2026
+
+### Added
+- **Ask drivers for this trip.** When no ride fits, a rider can leave the trip: two places, days and a time, for up to 4 weeks. Drivers see it on Offer a ride without a name, and can tap it to fill in the form. A ride that fits shows at the top of the rider's Home.
+- **Share ride.** Drivers can send a link to their office or apartment group. A new member who opens it lands on that ride after signing up.
+- **Offer the way back** from the menu of a posted ride.
+- **Add to Google Calendar**, so the phone reminds you before a ride.
+- **Pay by UPI** after the drop-off, with the driver and amount filled in. The rider still checks and pays in their own UPI app.
+- **Work email badge.** Members who joined with an office email can show the company's domain next to their name.
+- The place boxes list your last 5 places first. Offer a ride remembers your vehicle.
+- Organisers can read reports in the app, on the page with the weekly count.
+
+### Under the hood
+- `firestore.rules` has new parts for `needs`, `mytrips` and `badges`, and lets organisers read reports.
+- GitHub runs the database rules tests on every push and pull request.
+
 ## 29 December 2026, 7:30 pm
 
 ### Changed

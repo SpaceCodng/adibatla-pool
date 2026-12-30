@@ -499,3 +499,42 @@ test('nothing can be edited once a rider has joined', async () => {
   for (const x of [{ model: 'Black Swift' }, { note: 'New place' }, { seats: 4 }, { cost: 40 }, { startsAt: inHours(30) }]) await no(change(x));
   await ok(change({ status: 'cancelled' }));
 });
+const needIt = (x = {}) => ({ from: 0, to: 7, days: [1, 2, 3], time: '08:30', until: inHours(24 * 28), ...x });
+function addNeed(uid, id, ids, x, last = id) { const d = db(uid), b = writeBatch(d); b.set(doc(d, 'needs', id), needIt(x)); b.set(doc(d, 'mytrips', uid), { ids, last }); return b.commit(); }
+function dropNeed(uid, id, ids) { const d = db(uid), b = writeBatch(d); b.delete(doc(d, 'needs', id)); b.set(doc(d, 'mytrips', uid), { ids, last: id }); return b.commit(); }
+const [N1, N2] = ['needaaaaaaaa1', 'needaaaaaaaa2'];
+test('needs: a rider asks for a trip and members see it without a name', async () => {
+  await ok(addNeed('rita', N1, [N1])); await ok(addNeed('rita', N2, [N1, N2], { from: 63, to: 25, area: 'city' }));
+  await ok(getDocs(query(collection(db('dan'), 'needs'), where('until', '>', Timestamp.now()), orderBy('until', 'desc'))));
+  await no(getDocs(collection(db('noprofile'), 'needs'))); await no(getDoc(doc(db('dan'), 'mytrips/rita'))); await no(getDocs(collection(db('dan'), 'mytrips')));
+  await ok(getDoc(doc(db('rita'), 'mytrips/rita')));
+  await no(updateDoc(doc(db('rita'), 'needs', N1), { time: '09:30' }));
+});
+test('needs: bad trips are refused', async () => {
+  for (const x of [{ rider: 'rita' }, { from: 7 }, { from: 0, to: 3 }, { from: 0, to: 0 }, { area: 'city', from: 63, to: 500 }, { area: 'mars' }, { days: [] }, { days: [7] }, { days: ['1'] }, { days: 3 }, { days: [1, 1, 1, 1, 1, 1, 1, 1] }, { time: '25:00' }, { time: '8:30' }, { time: '08:30 call me' }, { until: inHours(-1) }, { until: inHours(24 * 40) }, { until: 'later' }]) await no(addNeed('rita', N1, [N1], x));
+  await no(setDoc(doc(db('rita'), 'needs', N1), needIt()));
+  await no(setDoc(doc(db('rita'), 'mytrips/rita'), { ids: [N1], last: N1 }));
+  await no(addNeed('rita', N1, [N1, N2])); await no(addNeed('rita', N1, [N1], {}, N2));
+});
+test('needs: at most 5, and nobody can touch another member\'s', async () => {
+  await ok(addNeed('rita', N1, [N1]));
+  for (const f of [() => deleteDoc(doc(db('eve'), 'needs', N1)), () => dropNeed('eve', N1, []), () => setDoc(doc(db('eve'), 'mytrips/eve'), { ids: [N1], last: N1 }), () => addNeed('eve', N1, [N1]), () => deleteDoc(doc(db('rita'), 'needs', N1)), () => setDoc(doc(db('rita'), 'mytrips/rita'), { ids: [], last: N1 }), () => deleteDoc(doc(db('rita'), 'mytrips/rita'))]) await no(f());
+  const ids = [N1]; for (let i = 0; i < 4; i++) { ids.push('needbbbbbbbb' + i); await ok(addNeed('rita', ids.at(-1), [...ids])); }
+  await no(addNeed('rita', 'needcccccccc', [...ids, 'needcccccccc']));
+  while (ids.length) { const id = ids.shift(); await ok(dropNeed('rita', id, [...ids])); }
+  await ok(deleteDoc(doc(db('rita'), 'mytrips/rita')));
+});
+test('badges: only the domain of your own confirmed work email', async () => {
+  const as = (uid, email) => doc(env.authenticatedContext(uid, { email, email_verified: true }).firestore(), 'badges', uid), rita = as('rita', 'Rita@Work.co.in');
+  await ok(setDoc(rita, { work: 'work.co.in' })); await ok(getDoc(doc(db('dan'), 'badges/rita'))); await no(getDoc(doc(db('noprofile'), 'badges/rita')));
+  for (const x of [{ work: 'tcs.com' }, { work: 'Rita@Work.co.in' }, { work: 'work.co.in', name: 'x' }, {}]) await no(setDoc(rita, x));
+  for (const m of ['gmail.com', 'yahoo.co.in', 'outlook.com', 'rediffmail.com']) await no(setDoc(as('rob', 'rob@' + m), { work: m }));
+  await no(setDoc(doc(as('eve', 'eve@work.co.in').firestore, 'badges/rob'), { work: 'work.co.in' })); await no(deleteDoc(doc(db('eve'), 'badges/rita')));
+  await ok(deleteDoc(rita));
+});
+test('only organisers read reports, and nobody changes them', async () => {
+  await ok(setDoc(doc(db('rita'), 'reports/x'), { by: 'rita', who: 'dan', rideId: 'r', why: 'unsafe', createdAt: now() }));
+  await no(getDoc(doc(db('rita'), 'reports/x'))); await no(getDocs(collection(db('dan'), 'reports')));
+  await seed(d => setDoc(doc(d, 'admins/eve'), {})); await ok(getDocs(query(collection(db('eve'), 'reports'), orderBy('createdAt', 'desc'))));
+  await no(updateDoc(doc(db('eve'), 'reports/x'), { why: 'fake' })); await no(deleteDoc(doc(db('eve'), 'reports/x')));
+});

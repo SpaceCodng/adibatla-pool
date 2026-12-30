@@ -50,7 +50,12 @@ rules_version = '2';
 //   moves only together with a new rating in the same write
 // blocks/{byUid_whoUid}            by, who, createdAt; only the blocker can read
 // admins/{uid}                     organisers; added only by hand in the Firebase console
-// reports/{id}                     create only; the organiser reads them in the console
+// reports/{id}                     create only; organisers read them
+// needs/{random id}                members read; a planned trip some rider needs, without who it is
+//   from, to, area 'city' (optional), days (0 Sunday to 6), time 'HH:MM', until (at most 4 weeks ahead)
+// mytrips/{uid}                    only its owner; ids: that member's needs, at most 5. last: the one just added or removed
+//   A need and this list always change together, one at a time, so nobody can touch or list another member's need.
+// badges/{uid}                     members read; work: the domain of that member's own confirmed work email
 // ===============================================================
 
 service cloud.firestore {
@@ -505,8 +510,55 @@ service cloud.firestore {
       allow get: if isOwner(userId); // no writes from the app, ever
     }
 
+    // ---------- Trips riders need ----------
+    function needDoc(id) { return /databases/$(database)/documents/needs/$(id); }
+    function tripsDoc(id) { return /databases/$(database)/documents/mytrips/$(id); }
+    match /needs/{needId} {
+      allow read: if isMember();
+      allow create: if isMember() && isValidNeed(next())
+        && getAfter(tripsDoc(uid())).data.last == needId && needId in getAfter(tripsDoc(uid())).data.ids;
+      allow delete: if isAuthenticated() && needId in get(tripsDoc(uid())).data.ids && !(needId in getAfter(tripsDoc(uid())).data.ids);
+
+      function isValidNeed(d) {
+        return d.keys().hasOnly(['from', 'to', 'area', 'days', 'time', 'until'])
+          && d.keys().hasAll(['from', 'to', 'days', 'time', 'until'])
+          && ('area' in d
+            ? d.area == 'city' && isPlace(d.from) && isPlace(d.to) && d.from != d.to
+            : whole(d.from, 0, 7) && whole(d.to, 0, 7) && d.from != d.to && (d.from == 7 || d.to == 7))
+          && d.days is list && d.days.size() >= 1 && d.days.size() <= 7 && d.days.hasOnly([0, 1, 2, 3, 4, 5, 6])
+          && d.time is string && d.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+          && d.until is timestamp && d.until > request.time && d.until < request.time + duration.value(29, 'd');
+      }
+    }
+    match /mytrips/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isMember() && isOwner(userId) && isValidTrips(next()) && next().ids == [next().last] && isNewNeed(next().last);
+      allow update: if isMember() && isOwner(userId) && isValidTrips(next())
+        && ((next().ids == resource.data.ids.concat([next().last]) && isNewNeed(next().last))
+          || (next().last in resource.data.ids && next().ids == resource.data.ids.removeAll([next().last]) && !existsAfter(needDoc(next().last))));
+      allow delete: if isOwner(userId) && resource.data.ids.size() == 0;
+
+      function isValidTrips(d) {
+        return d.keys().hasOnly(['ids', 'last']) && d.keys().hasAll(['ids', 'last'])
+          && d.ids is list && d.ids.size() <= 5 && text(d.last, 10, 40) && d.last.matches('^[A-Za-z0-9]+$');
+      }
+      function isNewNeed(id) { return !exists(needDoc(id)) && existsAfter(needDoc(id)); }
+    }
+
+    // ---------- Work email badge ----------
+    // Only the part after the @ of an email its owner has confirmed. Personal mail services don't count.
+    match /badges/{userId} {
+      allow read: if isMember();
+      allow create, update: if isMember() && isOwner(userId)
+        && next().keys().hasOnly(['work']) && next().keys().hasAll(['work']) && text(next().work, 4, 80)
+        && next().work == request.auth.token.email.lower().split('@')[1]
+        && !next().work.matches('^(gmail|googlemail|yahoo|ymail|rocketmail|outlook|hotmail|live|msn|icloud|me|mac|aol|rediffmail|rediff|proton|protonmail|pm|zohomail|gmx|mail|yandex|tutanota|fastmail|hey)[.].*$');
+      allow delete: if isOwner(userId);
+    }
+
     // ---------- Reports ----------
     match /reports/{reportId} {
+      allow read: if isAdmin();
       allow create: if isMember()
         && next().keys().hasOnly(['by', 'who', 'rideId', 'why', 'createdAt', 'note'])
         && next().keys().hasAll(['by', 'who', 'rideId', 'why', 'createdAt'])

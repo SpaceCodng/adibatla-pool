@@ -254,7 +254,7 @@ html:has(.offer) { scroll-padding-bottom: 200px; }
 .chat li.me { align-self: flex-end; text-align: right; } .chat li.me p { background: #ffe998; text-align: left; border-radius: 14px 4px 14px 14px; }
 .chat li.none { margin: auto; text-align: center; }
 .say { display: flex; gap: 8px; margin-top: 12px; } .say input { flex: 1; min-width: 0; }
-[data-page=chat] main > *, [data-page=lost] main > *, [data-page=privacy] main > *, [data-page=setup] main > *, [data-page=edit] main > *, [data-page=stats] main > *, [data-page=account] main > *, [data-page=trips] main > :not(.fab), [data-page=chats] main > *, [data-page=details] main > *, [data-page=score] main > *, [data-page=green] main > * { max-width: 700px; margin-inline: auto; }
+[data-page=chat] main > *, [data-page=lost] main > *, [data-page=privacy] main > *, [data-page=setup] main > *, [data-page=edit] main > *, [data-page=stats] main > *, [data-page=account] main > *, [data-page=trips] main > :not(.fab), [data-page=chats] main > *, [data-page=details] main > *, [data-page=need] main > *, [data-page=score] main > *, [data-page=green] main > * { max-width: 700px; margin-inline: auto; }
 [data-page] main > .back { display: block; }
 .prose h2 { margin-top: 26px; } .prose p, .prose ul { margin: 8px 0 0; max-width: 66ch; }
 .counts { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -291,6 +291,14 @@ section.mine details.panel { background: none; padding: 0; }
 li.ride { align-items: start; }
 .ride > .wide { grid-column: 1 / -1; }
 .after { margin-top: 14px; }
+/* Trips riders need, the badge and paying */
+.needs { margin-top: 26px; } .needs.first { margin-top: 16px; padding: 16px; border-radius: var(--r); background: var(--ground); } .needs h2 { font-size: 18px; }
+.needs ul, .reports { list-style: none; margin: 8px 0 0; padding: 0; } .needs li { display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); } .needs li:first-child { border-top: 0; }
+.needgo { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 0; border: 0; background: none; text-align: left; cursor: pointer; } .needgo > span:first-child { min-width: 0; overflow-wrap: anywhere; } .needgo .soft { display: block; } .needgo .tag { flex: none; } .needgo:hover strong { text-decoration: underline; }
+button.alert { width: 100%; border: 0; text-align: left; cursor: pointer; }
+.work { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 99px; background: #e2f4ea; color: #07502e; font-size: 13px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; } .work .ic { width: 14px; height: 14px; }
+.pay > * + * { margin-top: 8px; } .sharedride { padding: 12px 14px; border-radius: 12px; background: var(--blue); margin-bottom: 16px; }
+.reports li { padding: 12px 0; border-top: 1px solid var(--line); } .reports li:first-child { border-top: 0; } .reports code { overflow-wrap: anywhere; }
 section.mine.first { margin: 0 0 22px; } #live > .panel { margin: 0 0 22px; } #live > h2 + .panel { margin-top: 12px; }
 @media (min-width: 760px) and (max-width: 940px) { .tabs { gap: 0; } .tabs a { padding: 0 9px; } .bar > div { gap: 10px; } }
 .choice.four { display: grid; grid-template-columns: repeat(4, 1fr); } .choice.four span { padding: 0 4px; }
